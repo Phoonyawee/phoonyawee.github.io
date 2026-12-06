@@ -10,6 +10,39 @@ function Blog() {
       tags: ["HTML", "CSS", "JavaScript"],
       link: "https://phoonyawee.github.io/vs-heart-mode/",
     },
+    {
+      "id": 2,
+      "name": "Shards of Arcania — เศษแสงแห่งอาร์คาเนีย",
+      "description": "เกม RPG แฟนตาซี จัดทีม 3 นักเดินทาง ต่อสู้แบบผลัดตา เก็บเลเวล และเลือกชะตาของโลกผ่านตอนจบ 2 แบบ",
+      "tags": [
+        "RPG",
+        "Turn-based",
+        "JavaScript"
+      ],
+      "link": "/games/arcania/index.html"
+    },
+    {
+      "id": 3,
+      "name": "NIGHTFALL — นักล่าราตรี",
+      "description": "เกมเอาตัวรอด หลบฝูงมอนสเตอร์ ยิงอัตโนมัติ เก็บ EXP เลือกอัปเกรด และโค่นบอสเมื่อรอดครบ 3 นาที",
+      "tags": [
+        "Survival",
+        "Canvas 2D",
+        "JavaScript"
+      ],
+      "link": "/games/nightfall/index.html"
+    },
+    {
+      "id": 4,
+      "name": "Little Meadow — ฟาร์มริมทุ่ง",
+      "description": "เกมฟาร์มบรรยากาศอบอุ่น ปลูกผัก รดน้ำ เก็บเกี่ยว ขายผลผลิต และขยายสวน พร้อมบันทึกความคืบหน้าอัตโนมัติ",
+      "tags": [
+        "Farming",
+        "Simulation",
+        "JavaScript"
+      ],
+      "link": "/games/little-meadow/index.html"
+    },
   ];
 
   return (
