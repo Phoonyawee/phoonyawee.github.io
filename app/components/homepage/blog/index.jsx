@@ -98,6 +98,8 @@ function Blog() {
           </Link>
         ))}
       </div>
+
+      <h2 className="px-4 mt-10 mb-5 text-xl font-semibold text-[#16f2b3]">Projects</h2>
     </div>
   );
 }
