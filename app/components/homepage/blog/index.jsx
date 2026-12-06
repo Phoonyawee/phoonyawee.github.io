@@ -65,6 +65,8 @@ function Blog() {
         </div>
       </div>
 
+      <h2 className="px-4 mb-5 text-xl font-semibold text-[#16f2b3]">Game</h2>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5 lg:gap-8 px-4">
         {products.map((product) => (
           <Link
