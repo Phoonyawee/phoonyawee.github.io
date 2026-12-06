@@ -19,7 +19,7 @@ function Blog() {
         "Turn-based",
         "JavaScript"
       ],
-      "link": "/games/arcania/index.html"
+      "link": "/games/arcania/"
     },
     {
       "id": 3,
@@ -30,7 +30,7 @@ function Blog() {
         "Canvas 2D",
         "JavaScript"
       ],
-      "link": "/games/nightfall/index.html"
+      "link": "/games/nightfall/"
     },
     {
       "id": 4,
@@ -41,7 +41,7 @@ function Blog() {
         "Simulation",
         "JavaScript"
       ],
-      "link": "/games/little-meadow/index.html"
+      "link": "/games/little-meadow/"
     },
   ];
 
