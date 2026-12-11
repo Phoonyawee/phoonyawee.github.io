@@ -77,7 +77,7 @@ claude mcp add sales -- node /path/to/phoonyawee.github.io/projects/ai-sales-das
    - **Build Command:** `npm ci`
    - **Start Command:** `npm start`
 3. **Environment:** ใส่ `ANTHROPIC_API_KEY` (และค่าอื่นใน `.env.example` ถ้าต้องการเปลี่ยน)
-4. พอ deploy เสร็จ จะได้ URL เช่น `https://ai-sales-dashboard.onrender.com` ให้ใส่ใน
+4. พอ deploy เสร็จ จะได้ URL เช่น `https://ai-sales-dashboard-wx1o.onrender.com` ให้ใส่ใน
    `public/projects/ai-sales-dashboard/config.js` → `apiBase` แล้ว push ขึ้น main
 
 แผนฟรีของ Render จะหลับเมื่อไม่มีคนใช้ ครั้งแรกที่เปิดหน้าเว็บอาจรอ backend ตื่นประมาณ 1 นาที
