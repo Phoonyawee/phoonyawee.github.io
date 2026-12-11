@@ -17,7 +17,7 @@ const Projects = () => {
 
       <div className="pt-24">
         <div className="flex flex-col gap-6">
-          {projectsData.slice(0, 4).map((project) => (
+          {projectsData.slice(0, 5).map((project) => (
             <div
               key={project.id}
               className="w-full mx-auto max-w-2xl"

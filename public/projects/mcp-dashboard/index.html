@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Ops Dashboard</title>
+<link rel="stylesheet" href="style.css">
+<meta name="description" content="Web dashboard ที่เชื่อมต่อ MCP (Model Context Protocol) server">
+</head>
+<body>
+<header><h1>MCP Ops Dashboard</h1><span id="status" class="pill">กำลังเชื่อมต่อ…</span></header>
+<main>
+  <section class="cards">
+    <div class="card"><div class="label">CPU load (1 นาที)</div><div class="value" id="load">–</div><div class="sub" id="cpus"></div></div>
+    <div class="card"><div class="label">หน่วยความจำที่ใช้</div><div class="value" id="mem">–</div><div class="sub" id="memTotal"></div></div>
+    <div class="card"><div class="label">Uptime</div><div class="value" id="uptime">–</div><div class="sub" id="host"></div></div>
+    <div class="card"><div class="label">งานค้าง</div><div class="value" id="openCount">–</div><div class="sub" id="doneCount"></div></div>
+  </section>
+
+  <section class="panel">
+    <h2>หน่วยความจำย้อนหลัง (%) <small class="muted" id="chartMax"></small></h2>
+    <svg id="chart" viewBox="0 0 600 160" preserveAspectRatio="none"></svg>
+  </section>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>งาน (Tasks)</h2>
+      <form id="taskForm">
+        <input name="title" placeholder="ชื่องานใหม่" required>
+        <select name="priority"><option value="low">low</option><option value="medium" selected>medium</option><option value="high">high</option></select>
+        <button>เพิ่ม</button>
+      </form>
+      <ul id="tasks"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>MCP Tool Explorer</h2>
+      <select id="toolSelect"></select>
+      <p id="toolDesc" class="muted"></p>
+      <form id="toolForm"></form>
+      <pre id="toolResult"></pre>
+    </section>
+  </div>
+  <p class="muted foot">
+    MCP Ops Dashboard: Browser → MCP Client → MCP Server (tools) ·
+    <a href="https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/projects/mcp-dashboard">source code</a>
+  </p>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,5 +1,16 @@
 export const projectsData = [
   {
+    id: 5,
+    name: "MCP Ops Dashboard",
+    description:
+      "A web dashboard powered by the Model Context Protocol (MCP): an MCP server exposes system-stats and task tools, and the dashboard calls them through an MCP client, with an auto-generated tool explorer.",
+    tools: ["MCP", "Node.js", "Express", "JavaScript"],
+    role: "Full Stack Developer",
+    code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/projects/mcp-dashboard",
+    demo: "/projects/mcp-dashboard/",
+    image: "/image/mcp-dashboard.png",
+  },
+  {
     id: 1,
     name: "SupportFlow",
     description:

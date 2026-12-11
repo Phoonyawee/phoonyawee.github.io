@@ -1,0 +1,31 @@
+:root { --bg:#f6f7f9; --panel:#fff; --text:#1d2330; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --on-accent:#fff; --ok:#16a34a; --warn:#d97706; --bad:#dc2626; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12151b; --panel:#1b1f27; --text:#e6e8ec; --muted:#9aa1ad; --line:#2b313c; --accent:#60a5fa; --on-accent:#0b1220; } }
+* { box-sizing: border-box; }
+body { margin:0; font-family: system-ui, "Noto Sans Thai", sans-serif; background:var(--bg); color:var(--text); }
+header { display:flex; align-items:center; justify-content:space-between; padding:16px 24px; border-bottom:1px solid var(--line); background:var(--panel); }
+h1 { font-size:20px; margin:0; } h2 { font-size:15px; margin:0 0 12px; }
+main { max-width:1100px; margin:0 auto; padding:24px; display:grid; gap:16px; }
+.pill { font-size:12px; padding:4px 10px; border-radius:99px; background:var(--line); }
+.pill.ok { background:var(--ok); color:#fff; } .pill.bad { background:var(--bad); color:#fff; }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px; }
+.card, .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+.label, .sub, .muted { color:var(--muted); font-size:13px; }
+.value { font-size:28px; font-weight:600; margin:6px 0; font-variant-numeric: tabular-nums; }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+@media (max-width: 800px) { .grid2 { grid-template-columns:1fr; } }
+#chart { width:100%; height:160px; }
+form { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+#toolForm { flex-direction:column; } #toolForm label { font-size:13px; display:grid; gap:4px; }
+input, select, button { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); }
+input[name=title] { flex:1; }
+button { background:var(--accent); color:var(--on-accent); border:none; cursor:pointer; }
+ul { list-style:none; padding:0; margin:0; }
+li { display:flex; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); }
+li.done span.t { text-decoration:line-through; color:var(--muted); }
+li span.t { flex:1; }
+.prio { font-size:11px; padding:2px 8px; border-radius:99px; color:#fff; }
+.prio.high { background:var(--bad); } .prio.medium { background:var(--warn); } .prio.low { background:var(--muted); }
+li button { padding:4px 8px; font-size:12px; }
+pre { background:var(--bg); padding:12px; border-radius:6px; overflow:auto; max-height:260px; font-size:12px; }
+a { color: var(--accent); }
+.foot { text-align:center; }
