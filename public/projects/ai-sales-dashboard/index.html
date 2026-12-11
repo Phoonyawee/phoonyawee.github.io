@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Sales Dashboard</title>
+<meta name="description" content="Dashboard ยอดขายที่ถาม AI เป็นภาษาไทยแล้วได้กราฟ ผ่าน MCP (Model Context Protocol)">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>AI Sales Dashboard</h1>
+    <p class="muted" id="dataNote">กำลังโหลดข้อมูล…</p>
+  </div>
+  <span id="aiStatus" class="pill">กำลังตรวจสอบ AI…</span>
+</header>
+
+<main>
+  <section class="panel ask">
+    <h2>ถาม AI เกี่ยวกับยอดขาย</h2>
+    <form id="askForm">
+      <input id="question" maxlength="500" autocomplete="off" placeholder="เช่น สาขาไหนขายมือถือได้มากที่สุดในไตรมาส 3" required>
+      <button id="askBtn">ถาม</button>
+    </form>
+    <div class="chips" id="examples"></div>
+    <div id="conversation" aria-live="polite"></div>
+  </section>
+
+  <section class="filters" aria-label="ตัวกรอง">
+    <label>สาขา <select id="fBranch"><option value="">ทุกสาขา</option></select></label>
+    <label>หมวดสินค้า <select id="fCategory"><option value="">ทุกหมวด</option></select></label>
+    <label>ตั้งแต่ <select id="fFrom"></select></label>
+    <label>ถึง <select id="fTo"></select></label>
+    <button type="button" id="fReset" class="ghost">ล้างตัวกรอง</button>
+  </section>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="grid" id="charts"></section>
+
+  <p class="muted foot">
+    ข้อมูลยอดขายจำลองสำหรับสาธิต · Browser → Backend → Claude API ↔ MCP Server (tools) ·
+    <a href="https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/projects/ai-sales-dashboard">source code</a>
+  </p>
+</main>
+
+<script src="vendor/chart.umd.min.js"></script>
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

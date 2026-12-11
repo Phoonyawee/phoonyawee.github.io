@@ -1,0 +1,24 @@
+{
+  "name": "ai-sales-dashboard",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "import-data": "node scripts/import-xlsx.js",
+    "start": "node --env-file-if-exists=.env backend/server.js"
+  },
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^5.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "chart.js": "^4.6.3",
+    "exceljs": "^4.4.0"
+  },
+  "engines": {
+    "node": ">=22.9"
+  },
+  "description": "AI Sales Dashboard: ask Claude about sales data in Thai and get charts, via an MCP server"
+}

@@ -3,5 +3,5 @@ import nextVitals from "eslint-config-next/core-web-vitals";
 
 export default defineConfig([
   ...nextVitals,
-  globalIgnores([".next/**", "out/**", "next-env.d.ts", "public/projects/mcp-dashboard/mcp-browser.bundle.js"]),
+  globalIgnores([".next/**", "out/**", "next-env.d.ts", "public/projects/mcp-dashboard/mcp-browser.bundle.js", "public/projects/ai-sales-dashboard/vendor/**", "projects/*/node_modules/**"]),
 ]);
