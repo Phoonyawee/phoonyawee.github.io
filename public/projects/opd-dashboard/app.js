@@ -436,6 +436,10 @@ $("askForm").addEventListener("submit", async (e) => {
   $("question").value = "";
   $("askBtn").disabled = true;
   try {
+    if (ai.active && await ai.isKeyword(q)) {
+      bubble("msg-a", `<div class="text">เปิดโหมด AI จริงอยู่แล้ว (${remainingText(ai.status)}) พิมพ์คำถามได้เลย กด "ปิด" ที่ป้ายด้านบนถ้าต้องการกลับเป็นโหมดออฟไลน์</div>`);
+      return;
+    }
     if (await ai.isKeyword(q)) {
       const el = bubble("msg-a", `<div class="text thinking">กำลังเชื่อมต่อ AI (ถ้าเซิร์ฟเวอร์หลับอยู่ อาจใช้เวลาเกือบ 1 นาที)</div>`);
       const r = await ai.unlock(q);

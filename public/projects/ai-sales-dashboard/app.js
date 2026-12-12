@@ -159,6 +159,10 @@ $("askForm").addEventListener("submit", async (e) => {
   $("question").value = "";
   busy(true);
   try {
+    if (ai.active && await ai.isKeyword(question)) {
+      bubble("msg-a", `<div class="text">เปิดโหมด AI จริงอยู่แล้ว (${remainingText(ai.status)}) พิมพ์คำถามได้เลย กด "ปิด" ที่ป้ายด้านบนถ้าต้องการกลับเป็นโหมดออฟไลน์</div>`);
+      return;
+    }
     if (await ai.isKeyword(question)) return await unlockAi(question);
     if (!ai.active) return answerOffline(bubble("msg-a", ""), question);
 

@@ -84,7 +84,8 @@ export function createAiMode({ apiBase, project, keywordHash: expected, onChange
     return state;
   }
 
-  const isKeyword = async (text) => !state.active && text.length <= 60 && (await keywordHash(text)) === expected;
+  // ตรวจทั้งตอนออฟไลน์และตอนเปิด AI อยู่แล้ว (พิมพ์ซ้ำจะได้ไม่ถูกส่งไปถาม AI จนเสียโควตา)
+  const isKeyword = async (text) => text.length <= 60 && (await keywordHash(text)) === expected;
 
   /** เปิดโหมด AI: คืน { ok, message } */
   async function unlock(text) {
