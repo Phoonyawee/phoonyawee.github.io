@@ -1,0 +1,340 @@
+// ผู้ช่วยโหมดเดโม: ตอบคำถามภาษาไทยด้วยกฎ (ไม่เรียก AI ไม่มีค่าใช้จ่าย)
+// อ่านคำสำคัญในคำถาม -> เลือก tool และ params แบบเดียวกับที่ AI เลือก -> คำนวณจากข้อมูลจริง -> สร้างคำตอบ + กราฟ
+// ผลลัพธ์มีรูปแบบเดียวกับ /api/ask ของ backend: { answer, charts, steps }
+
+const YEAR_TH = 2569; // ข้อมูลเป็นปี 2026 = พ.ศ. 2569
+const MONTHS = [
+  ["มกราคม", "มกรา", "ม.ค."], ["กุมภาพันธ์", "กุมภา", "ก.พ."], ["มีนาคม", "มีนา", "มี.ค."],
+  ["เมษายน", "เมษา", "เม.ย."], ["พฤษภาคม", "พฤษภา", "พ.ค."], ["มิถุนายน", "มิถุนา", "มิ.ย."],
+  ["กรกฎาคม", "กรกฎา", "ก.ค."], ["สิงหาคม", "สิงหา", "ส.ค."], ["กันยายน", "กันยา", "ก.ย."],
+  ["ตุลาคม", "ตุลา", "ต.ค."], ["พฤศจิกายน", "พฤศจิกา", "พ.ย."], ["ธันวาคม", "ธันวา", "ธ.ค."],
+];
+const METRIC_WORDS = [ // ตรวจตามลำดับนี้ (คำที่เจาะจงกว่ามาก่อน)
+  ["margin_pct", ["อัตรากำไร", "margin", "มาร์จิ้น", "%กำไร", "เปอร์เซ็นต์กำไร", "กำไรกี่%", "กำไรกี่เปอร์เซ็นต์"]],
+  ["avg_bill", ["ต่อบิล", "ขนาดบิล", "basketsize", "ticketsize"]],
+  ["cost", ["ต้นทุน"]],
+  ["profit", ["กำไร"]],
+  ["bills", ["จำนวนบิล", "กี่บิล", "บิล", "ออเดอร์", "order", "คำสั่งซื้อ", "ลูกค้ากี่"]],
+  ["quantity", ["จำนวนชิ้น", "กี่ชิ้น", "ชิ้น", "กี่เครื่อง", "กี่ตัว", "ปริมาณ", "จำนวนที่ขาย", "ขายได้กี่"]],
+  ["sales", ["ยอดขาย", "รายได้", "ยอด", "ขาย", "revenue", "sales"]],
+];
+const METRIC_NAME = {
+  sales: "ยอดขาย", cost: "ต้นทุน", profit: "กำไรขั้นต้น", margin_pct: "อัตรากำไรขั้นต้น",
+  quantity: "จำนวนชิ้นที่ขาย", bills: "จำนวนบิล", avg_bill: "ยอดเฉลี่ยต่อบิล",
+};
+const SUMMABLE = new Set(["sales", "cost", "profit", "quantity"]); // หาสัดส่วนของทั้งหมดได้
+const DIM_NAME = {
+  month: "เดือน", quarter: "ไตรมาส", weekday: "วัน", branch: "สาขา",
+  category: "หมวดสินค้า", product: "สินค้า", salesperson: "พนักงานขาย",
+};
+const BRANCH_ALIASES = { "บางนา": "กรุงเทพฯ (บางนา)", "กรุงเทพ": "กรุงเทพฯ (บางนา)", "กทม": "กรุงเทพฯ (บางนา)", "แปดริ้ว": "ฉะเชิงเทรา" };
+const CATEGORY_ALIASES = {
+  "คอมพิวเตอร์": "คอมพิวเตอร์", "คอมพ์": "คอมพิวเตอร์", "คอม": "คอมพิวเตอร์", "computer": "คอมพิวเตอร์",
+  "มือถือ": "มือถือ", "โทรศัพท์": "มือถือ", "mobile": "มือถือ",
+  "อุปกรณ์เสริม": "อุปกรณ์เสริม", "แอคเซสซอรี่": "อุปกรณ์เสริม", "accessor": "อุปกรณ์เสริม",
+  "เน็ตเวิร์ก": "เน็ตเวิร์ก", "เน็ตเวิร์ค": "เน็ตเวิร์ก", "network": "เน็ตเวิร์ก", "อุปกรณ์เครือข่าย": "เน็ตเวิร์ก",
+};
+// คำเรียกสินค้าแบบสั้น -> ชื่อเต็ม (บางคำครอบคลุมหลายรุ่น)
+const PRODUCT_ALIASES = {
+  "โน้ตบุ๊กoffice": ['โน้ตบุ๊ก Office 14"'], "office": ['โน้ตบุ๊ก Office 14"'],
+  "โน้ตบุ๊กgaming": ['โน้ตบุ๊ก Gaming 15"'], "gaming": ['โน้ตบุ๊ก Gaming 15"'], "เกมมิ่ง": ['โน้ตบุ๊ก Gaming 15"'],
+  "โน้ตบุ๊ก": ['โน้ตบุ๊ก Office 14"', 'โน้ตบุ๊ก Gaming 15"'], "โน๊ตบุ๊ค": ['โน้ตบุ๊ก Office 14"', 'โน้ตบุ๊ก Gaming 15"'],
+  "notebook": ['โน้ตบุ๊ก Office 14"', 'โน้ตบุ๊ก Gaming 15"'], "laptop": ['โน้ตบุ๊ก Office 14"', 'โน้ตบุ๊ก Gaming 15"'],
+  "คอมพิวเตอร์ตั้งโต๊ะ": ["คอมพิวเตอร์ตั้งโต๊ะ"], "คอมตั้งโต๊ะ": ["คอมพิวเตอร์ตั้งโต๊ะ"], "พีซี": ["คอมพิวเตอร์ตั้งโต๊ะ"], "desktop": ["คอมพิวเตอร์ตั้งโต๊ะ"],
+  "จอมอนิเตอร์": ['จอมอนิเตอร์ 24"'], "มอนิเตอร์": ['จอมอนิเตอร์ 24"'], "monitor": ['จอมอนิเตอร์ 24"'], "จอคอม": ['จอมอนิเตอร์ 24"'],
+  "รุ่นท็อป": ["สมาร์ทโฟนรุ่นท็อป"], "รุ่นกลาง": ["สมาร์ทโฟนรุ่นกลาง"],
+  "สมาร์ทโฟน": ["สมาร์ทโฟนรุ่นกลาง", "สมาร์ทโฟนรุ่นท็อป"], "smartphone": ["สมาร์ทโฟนรุ่นกลาง", "สมาร์ทโฟนรุ่นท็อป"],
+  "แท็บเล็ต": ['แท็บเล็ต 10"'], "แทบเล็ต": ['แท็บเล็ต 10"'], "tablet": ['แท็บเล็ต 10"'], "ไอแพด": ['แท็บเล็ต 10"'],
+  "เมาส์": ["เมาส์ไร้สาย"], "เม้าส์": ["เมาส์ไร้สาย"], "mouse": ["เมาส์ไร้สาย"],
+  "คีย์บอร์ด": ["คีย์บอร์ดเมคานิคอล"], "keyboard": ["คีย์บอร์ดเมคานิคอล"],
+  "หูฟัง": ["หูฟังบลูทูธ"], "headphone": ["หูฟังบลูทูธ"],
+  "พาวเวอร์แบงก์": ["พาวเวอร์แบงก์ 20000mAh"], "พาวเวอร์แบงค์": ["พาวเวอร์แบงก์ 20000mAh"], "powerbank": ["พาวเวอร์แบงก์ 20000mAh"],
+  "เราเตอร์": ["เราเตอร์ Wi-Fi 6"], "router": ["เราเตอร์ Wi-Fi 6"], "wifi": ["เราเตอร์ Wi-Fi 6"],
+  "สวิตช์": ["สวิตช์ 8 พอร์ต"], "สวิทช์": ["สวิตช์ 8 พอร์ต"], "switch": ["สวิตช์ 8 พอร์ต"],
+};
+const OTHER_PLACES = ["เชียงใหม่", "ภูเก็ต", "ขอนแก่น", "โคราช", "นครราชสีมา", "หาดใหญ่", "สงขลา", "อยุธยา", "นนทบุรี", "ปทุมธานี", "พัทยา", "อุดรธานี", "เชียงราย", "สุราษฎร์", "พิษณุโลก"];
+
+const norm = (s) => String(s).toLowerCase().replace(/[\s"'“”]+/g, "");
+const has = (q, words) => words.some((w) => q.includes(w));
+const pad = (n) => String(n).padStart(2, "0");
+const shortLabel = (l) => String(l).replace(/ \d{2}$/, ""); // "ม.ค. 69" -> "ม.ค."
+const nf = (v, d = 0) => Number(v).toLocaleString("th-TH", { maximumFractionDigits: d });
+
+function fmt(metric, v) {
+  if (metric === "margin_pct") return `${nf(v, 1)}%`;
+  if (metric === "quantity") return `${nf(v)} ชิ้น`;
+  if (metric === "bills") return `${nf(v)} บิล`;
+  return `${nf(Math.round(v))} บาท`;
+}
+const pct = (part, whole) => (whole ? nf((part / whole) * 100, 1) : "0");
+
+export function createDemoAssistant(db) {
+  const info = db.info();
+  const productByNorm = Object.fromEntries(info.products.map((p) => [norm(p.name), p.name]));
+  const firstNames = Object.fromEntries(info.salespeople.map((n) => [norm(n.split(" ")[0]), n]));
+  const fullNames = Object.fromEntries(info.salespeople.map((n) => [norm(n), n]));
+
+  /** แยกความหมายของคำถาม */
+  function parse(question) {
+    let q = norm(question);
+    const f = {};
+    const take = (dim, value) => { (f[dim] ||= []).includes(value) || f[dim].push(value); };
+    // ตัดคำที่จับได้แล้วออก กันจับซ้ำ (เช่น "คอม" ใน "คอมพิวเตอร์ตั้งโต๊ะ")
+    const cut = (word) => { q = q.split(word).join(" "); };
+
+    // สินค้า (ชื่อเต็มก่อน แล้วคำเรียกสั้น เรียงจากคำยาวไปสั้น)
+    for (const [n, name] of Object.entries(productByNorm)) if (q.includes(n)) { take("product", name); cut(n); }
+    for (const alias of Object.keys(PRODUCT_ALIASES).sort((a, b) => b.length - a.length)) {
+      if (q.includes(alias)) { PRODUCT_ALIASES[alias].forEach((p) => take("product", p)); cut(alias); }
+    }
+    for (const alias of Object.keys(CATEGORY_ALIASES).sort((a, b) => b.length - a.length)) {
+      if (q.includes(alias) && !(alias === "คอม" && /คอมมิช|คอมเม้น/.test(q))) { take("category", CATEGORY_ALIASES[alias]); cut(alias); }
+    }
+    for (const b of info.branches) if (q.includes(norm(b))) { take("branch", b); cut(norm(b)); }
+    for (const [alias, b] of Object.entries(BRANCH_ALIASES)) if (q.includes(alias)) { take("branch", b); cut(alias); }
+    for (const [n, full] of Object.entries(fullNames)) if (q.includes(n)) { take("salesperson", full); cut(n); }
+    for (const [n, full] of Object.entries(firstNames)) if (q.includes(n)) { take("salesperson", full); cut(n); }
+
+    // ช่วงเวลา
+    const months = [];
+    MONTHS.forEach((names, i) => {
+      for (const w of names) if (q.includes(norm(w))) { months.push(i + 1); cut(norm(w)); break; }
+    });
+    const quarters = [...q.matchAll(/(?:ไตรมาส(?:ที่)?|q)([1-4])/g)].map((m) => Number(m[1]));
+    let from = null, to = null;
+    if (quarters.length) { from = (Math.min(...quarters) - 1) * 3 + 1; to = Math.max(...quarters) * 3; }
+    if (months.length) { from = Math.min(...months, from ?? 13); to = Math.max(...months, to ?? 0); }
+    if (/ครึ่ง(ปี)?แรก/.test(q)) { from = 1; to = 6; }
+    if (/ครึ่ง(ปี)?หลัง/.test(q)) { from = 7; to = 12; }
+    if (from) { f.month_from = `2026-${pad(from)}`; f.month_to = `2026-${pad(to)}`; }
+
+    // ตัวชี้วัด
+    let metric = "sales", metricFound = false;
+    for (const [m, words] of METRIC_WORDS) if (has(q, words)) { metric = m; metricFound = true; break; }
+
+    // มิติที่ใช้จัดกลุ่ม
+    const group = new Set();
+    if (/ไตรมาส(ไหน|ใด|อะไร)|รายไตรมาส|แต่ละไตรมาส|ทุกไตรมาส|ตามไตรมาส/.test(q) || (q.includes("ไตรมาส") && !quarters.length)) group.add("quarter");
+    if (/เดือน(ไหน|ใด|อะไร)|รายเดือน|แต่ละเดือน|ทุกเดือน|ตามเดือน/.test(q) || (/เดือน/.test(q) && !months.length && !from)) group.add("month");
+    if (/วัน(ไหน|ใด|อะไร)|วันในสัปดาห์|รายวัน|แต่ละวัน|วันจันทร์|วันอังคาร|วันพุธ|วันพฤหัส|วันศุกร์|วันเสาร์|วันอาทิตย์|วันหยุด|เสาร์อาทิตย์/.test(q)) group.add("weekday");
+    if (/สาขา(ไหน|ใด|อะไร)|แต่ละสาขา|ทุกสาขา|รายสาขา|ตามสาขา|สาขาที่/.test(q) || (q.includes("สาขา") && !f.branch)) group.add("branch");
+    if (/หมวด|ประเภท|กลุ่มสินค้า|category/.test(q) && !(f.category?.length === 1)) group.add("category");
+    if (/พนักงาน|เซลล์|คนขาย|ใคร|คนไหน|sales?person/.test(q) && !(f.salesperson?.length === 1)) group.add("salesperson");
+    if ((/สินค้า(?!.*หมวด)|ตัวไหน|รุ่นไหน|ชิ้นไหน|อะไรขายดี|ขายดีอะไร|ไอเทม|product/.test(q) && !q.includes("หมวดสินค้า")) && !(f.product?.length === 1)) group.add("product");
+    // เปรียบเทียบสิ่งเดียวกันหลายตัว เช่น "มือถือกับคอมพิวเตอร์" -> จัดกลุ่มตามมิตินั้น
+    for (const d of ["category", "branch", "product", "salesperson"]) if (f[d]?.length >= 2) group.add(d);
+
+    const intent = {
+      target: /เป้า|target/.test(q),
+      share: /สัดส่วน|กี่เปอร์เซ็นต์|กี่%|ส่วนแบ่ง|share|แบ่งเป็น/.test(q),
+      bottom: /น้อยที่สุด|ต่ำที่สุด|ต่ำสุด|น้อยสุด|แย่ที่สุด|แย่สุด|ขายไม่ดี|ขายไม่ออก|ขายยาก|ท้ายสุด|ต่ำกว่า/.test(q),
+      top: /มากที่สุด|สูงที่สุด|สูงสุด|มากสุด|ดีที่สุด|ดีสุด|ขายดี|เยอะที่สุด|เยอะสุด|เก่ง|อันดับ|top|ท็อป|เยอะ/.test(q),
+      trend: /แนวโน้ม|เทรนด์|trend|เติบโต|โต|เปลี่ยนแปลง|ตลอดปี|เป็นอย่างไร|ยังไง/.test(q),
+    };
+    const limitMatch = q.match(/(?:top|ท็อป)(\d+)|(\d+)อันดับ|อันดับ(?:แรก)?(\d+)/);
+    const limit = limitMatch ? Number(limitMatch[1] || limitMatch[2] || limitMatch[3]) : null;
+
+    return {
+      q, filters: f, metric, metricFound, group: [...group], intent, limit,
+      greeting: /^(สวัสดี|หวัดดี|hello|hi)/.test(q),
+      thanks: /^(ขอบคุณ|ขอบใจ|thank)/.test(q),
+      otherYear: /2025|2568|2027|2570|ปีที่แล้ว|ปีก่อน|ปีหน้า|เดือนหน้า|พยากรณ์|คาดการณ์|forecast|อนาคต/.test(q),
+      otherPlace: OTHER_PLACES.find((p) => q.includes(p)),
+    };
+  }
+
+  // ---------- ข้อความประกอบ ----------
+  function scopeText(f) {
+    const parts = [];
+    if (f.branch) parts.push(f.branch.map((b) => `สาขา${b}`).join(" และ "));
+    if (f.category) parts.push(f.category.map((c) => `หมวด${c}`).join(" และ "));
+    if (f.product) parts.push(f.product.join(" และ "));
+    if (f.salesperson) parts.push(`ของ${f.salesperson.join(" และ ")}`);
+    return parts.join(" ");
+  }
+  function periodText(f) {
+    if (!f.month_from) return `ทั้งปี ${YEAR_TH}`;
+    const a = Number(f.month_from.slice(5)), b = Number(f.month_to.slice(5));
+    if (a === b) return `เดือน${MONTHS[a - 1][0]} ${YEAR_TH}`;
+    if ((a - 1) % 3 === 0 && b === a + 2) return `ไตรมาส ${(a + 2) / 3}/${YEAR_TH}`;
+    if (a === 1 && b === 6) return `ครึ่งปีแรก ${YEAR_TH}`;
+    if (a === 7 && b === 12) return `ครึ่งปีหลัง ${YEAR_TH}`;
+    return `${MONTHS[a - 1][2]}–${MONTHS[b - 1][2]} ${YEAR_TH}`;
+  }
+  const scopeAll = (f) => [scopeText(f), periodText(f)].filter(Boolean).join(" ");
+  const itemName = (dim, label) => (dim === "weekday" ? `วัน${label}` : dim === "month" ? MONTHS.findIndex((m) => m[2] === shortLabel(label)) >= 0 ? MONTHS[MONTHS.findIndex((m) => m[2] === shortLabel(label))][0] : label : label);
+
+  // สรุปแนวโน้มตามกฎ: ใช้ "ต่อเนื่อง" เฉพาะเมื่อทุกช่วงไปทางเดียวกัน
+  function trendSentence(dim, labels, values, metric) {
+    if (values.length < 3) return "";
+    const unit = DIM_NAME[dim];
+    const downs = [], ups = [];
+    for (let i = 1; i < values.length; i++) (values[i] < values[i - 1] ? downs : ups).push(shortLabel(labels[i]));
+    const first = values[0], last = values.at(-1);
+    const change = first ? ((last - first) / first) * 100 : 0;
+    const span = `จาก ${fmt(metric, first)} (${shortLabel(labels[0])}) เป็น ${fmt(metric, last)} (${shortLabel(labels.at(-1))})`;
+    if (!downs.length) return `${METRIC_NAME[metric]}เพิ่มขึ้นต่อเนื่องทุก${unit} ${span}`;
+    if (!ups.length) return `${METRIC_NAME[metric]}ลดลงต่อเนื่องทุก${unit} ${span}`;
+    const dir = last >= first ? "เพิ่มขึ้น" : "ลดลง";
+    const against = last >= first ? downs : ups;
+    const againstWord = last >= first ? "ลดลง" : "เพิ่มขึ้น";
+    const pctText = metric === "margin_pct" ? "" : ` (${change >= 0 ? "+" : ""}${nf(change, 1)}%)`;
+    return `แนวโน้มโดยรวม${dir} ${span}${pctText} แม้ ${against.join(", ")} จะ${againstWord}จาก${unit}ก่อนหน้า`;
+  }
+
+  // ---------- สร้างคำตอบ ----------
+  function respond(question) {
+    const p = parse(question);
+    const steps = [];
+    const charts = [];
+    const run = (tool, params) => {
+      steps.push({ tool, input: params });
+      return tool === "compare_to_target" ? db.compareToTarget(params) : db.query(params);
+    };
+    const chart = (type, title, source, params, data) => {
+      steps.push({ tool: "render_chart", input: { chart_type: type, title, source, params } });
+      charts.push({ type, title, labels: data.labels, series: data.series, metric_label: data.metric_label || "ยอดขาย (บาท)" });
+    };
+    const f = p.filters;
+    const filters = Object.keys(f).length ? f : undefined;
+
+    if (p.thanks) return { answer: "ยินดีครับ ถามเพิ่มได้เรื่อยๆ เลย", charts, steps, matched: true };
+    if (p.greeting) {
+      return { answer: "สวัสดีครับ ลองถามเรื่องยอดขาย กำไร สาขา สินค้า พนักงาน หรือเป้ายอดขายปี 2569 ได้เลย เช่น \"สาขาไหนขายดีที่สุด\" หรือ \"แนวโน้มยอดขายรายเดือนของหมวดมือถือ\"", charts, steps, matched: true };
+    }
+    if (p.otherPlace) {
+      return { answer: `ไม่มีข้อมูลสาขา${p.otherPlace}ครับ ข้อมูลชุดนี้มี 4 สาขา: ${info.branches.join(", ")}`, charts, steps, matched: true };
+    }
+    if (p.otherYear) {
+      return { answer: `ข้อมูลชุดนี้มีเฉพาะปี ${YEAR_TH} (ม.ค.–ธ.ค.) จึงตอบเรื่องปีอื่นหรือคาดการณ์อนาคตไม่ได้ครับ ลองถามแนวโน้มภายในปี ${YEAR_TH} แทนได้`, charts, steps, matched: true };
+    }
+
+    // 1) เทียบเป้า (เป้ามีเฉพาะระดับสาขา x เดือน)
+    if (p.intent.target) {
+      const byBranch = p.group.includes("branch") || !p.group.includes("month");
+      const params = { group_by: byBranch ? "branch" : "month", ...(f.branch && { branch: f.branch }), ...(f.month_from && { month_from: f.month_from, month_to: f.month_to }) };
+      const d = run("compare_to_target", params);
+      const [actual, target] = d.series.map((s) => s.values);
+      const ach = d.achievement_pct;
+      const order = ach.map((a, i) => i).sort((a, b) => ach[b] - ach[a]);
+      const hit = order.filter((i) => ach[i] >= 100);
+      const totalA = actual.reduce((s, x) => s + x, 0), totalT = target.reduce((s, x) => s + x, 0);
+      const name = (i) => (byBranch ? d.labels[i] : itemName("month", d.labels[i]));
+      let text = `${[f.branch && f.branch.map((b) => `สาขา${b}`).join(", "), periodText(f)].filter(Boolean).join(" ")} ยอดขายรวม ${fmt("sales", totalA)} เทียบเป้า ${fmt("sales", totalT)} ทำได้ **${nf((totalA / totalT) * 100, 1)}%** ของเป้า`;
+      if (d.labels.length > 1) {
+        text += `\n\n${byBranch ? "สาขา" : "เดือน"}ที่ทำได้ตามเป้ามากที่สุดคือ **${name(order[0])}** (${nf(ach[order[0]], 1)}%) ส่วนน้อยที่สุดคือ ${name(order.at(-1))} (${nf(ach[order.at(-1)], 1)}%)`;
+        text += hit.length === d.labels.length ? ` ทุก${byBranch ? "สาขา" : "เดือน"}ทำได้ถึงเป้า`
+          : ` มี ${hit.length} จาก ${d.labels.length} ${byBranch ? "สาขา" : "เดือน"}ที่ถึงเป้า ที่ยังไม่ถึงคือ ${order.filter((i) => ach[i] < 100).map(name).join(", ")}`;
+      }
+      if (f.category || f.product || f.salesperson) text += "\n\n(เป้ายอดขายกำหนดไว้ระดับสาขาเท่านั้น จึงไม่ได้กรองตามหมวด สินค้า หรือพนักงาน)";
+      chart(byBranch ? "bar" : "line", `ยอดขายจริงเทียบเป้า ${byBranch ? "ตามสาขา" : "รายเดือน"} ${periodText(f)}`, "compare_to_target", params, d);
+      return { answer: text, charts, steps, matched: true };
+    }
+
+    const time = p.group.find((g) => ["month", "quarter", "weekday"].includes(g));
+    const entity = p.group.find((g) => ["branch", "category", "product", "salesperson"].includes(g));
+    const metric = p.metric;
+    const mName = METRIC_NAME[metric];
+
+    // 2) ตามเวลา (อาจแยกหลายชุดตามสาขา/หมวด)
+    if (time && !(p.intent.share && entity)) {
+      const splitOk = entity && (entity === "branch" || entity === "category" || (f[entity]?.length >= 2 && f[entity].length <= 6));
+      const params = { metric, group_by: time, ...(splitOk && { split_by: entity }), ...(filters && { filters }) };
+      const d = run("query_sales", params);
+      const type = time === "month" ? "line" : "bar";
+      const title = `${mName}ราย${DIM_NAME[time]}${splitOk ? `แยกตาม${DIM_NAME[entity]}` : ""} ${scopeAll(f)}`.trim();
+      let text;
+      if (!splitOk) {
+        const v = d.series[0].values;
+        const iMax = v.indexOf(Math.max(...v)), iMin = v.indexOf(Math.min(...v));
+        const lead = `${scopeAll(f)} ${DIM_NAME[time]}ที่มี${mName}สูงสุดคือ **${itemName(time, d.labels[iMax])}** ที่ ${fmt(metric, v[iMax])} ส่วนต่ำสุดคือ ${itemName(time, d.labels[iMin])} ${fmt(metric, v[iMin])}`;
+        const leadBottom = `${scopeAll(f)} ${DIM_NAME[time]}ที่มี${mName}ต่ำสุดคือ **${itemName(time, d.labels[iMin])}** ที่ ${fmt(metric, v[iMin])} ส่วนสูงสุดคือ ${itemName(time, d.labels[iMax])} ${fmt(metric, v[iMax])}`;
+        text = (p.intent.bottom && !p.intent.top ? leadBottom : lead).trim();
+        if (time !== "weekday") {
+          const t = trendSentence(time, d.labels, v, metric);
+          if (t) text += `\n\n${t}`;
+        }
+      } else {
+        const totals = d.series.map((s) => ({ name: s.name, total: SUMMABLE.has(metric) ? s.values.reduce((a, b) => a + b, 0) : null, values: s.values }));
+        const lines = d.series.map((s) => {
+          const vmax = Math.max(...s.values);
+          return `- ${s.name}: สูงสุด ${itemName(time, d.labels[s.values.indexOf(vmax)])} ${fmt(metric, vmax)}`;
+        });
+        text = `${mName}ราย${DIM_NAME[time]}${scopeAll(f) ? ` ${scopeAll(f)}` : ""} แยกตาม${DIM_NAME[entity]}`;
+        if (totals[0].total != null) {
+          totals.sort((a, b) => b.total - a.total);
+          text += `\n\nรวมทั้งช่วง **${totals[0].name}** สูงสุดที่ ${fmt(metric, totals[0].total)} รองลงมาคือ ${totals[1].name} ${fmt(metric, totals[1].total)}`;
+        }
+        // นับว่าแต่ละชุดนำในกี่ช่วง
+        const leadCount = Object.fromEntries(d.series.map((s) => [s.name, 0]));
+        d.labels.forEach((_, i) => { const best = d.series.reduce((a, b) => (b.values[i] > a.values[i] ? b : a)); leadCount[best.name]++; });
+        const leader = Object.entries(leadCount).sort((a, b) => b[1] - a[1])[0];
+        text += `\n${leader[0]} มี${mName}สูงสุดใน ${leader[1]} จาก ${d.labels.length} ${DIM_NAME[time]}\n${lines.join("\n")}`;
+      }
+      chart(type, title, "query_sales", params, d);
+      return { answer: text, charts, steps, matched: true };
+    }
+
+    // 3) สัดส่วน
+    if (p.intent.share && SUMMABLE.has(metric)) {
+      const dim = entity || "category";
+      const params = { metric, group_by: dim, sort: "desc", ...(filters && { filters }) };
+      const d = run("query_sales", params);
+      const v = d.series[0].values, total = v.reduce((a, b) => a + b, 0);
+      const list = d.labels.map((l, i) => `${l} ${pct(v[i], total)}%`).join(", ");
+      const text = `สัดส่วน${mName}ตาม${DIM_NAME[dim]} ${scopeAll(f)}: **${d.labels[0]}** มากที่สุด ${pct(v[0], total)}% (${fmt(metric, v[0])}) จากทั้งหมด ${fmt(metric, total)}\n\n${list}`;
+      chart(d.labels.length <= 6 ? "doughnut" : "horizontal_bar", `สัดส่วน${mName}ตาม${DIM_NAME[dim]} ${scopeAll(f)}`.trim(), "query_sales", params, d);
+      return { answer: text, charts, steps, matched: true };
+    }
+
+    // 4) จัดอันดับตามสาขา/หมวด/สินค้า/พนักงาน
+    const rankDim = entity || ((p.intent.top || p.intent.bottom) ? (f.product?.length === 1 ? "branch" : "product") : null);
+    if (rankDim) {
+      const bottom = p.intent.bottom && !/มากที่สุด|สูงสุด|ดีที่สุด/.test(p.q);
+      const params = { metric, group_by: rankDim, sort: bottom ? "asc" : "desc", ...(p.limit && { limit: p.limit }), ...(filters && { filters }) };
+      const d = run("query_sales", params);
+      const v = d.series[0].values;
+      if (!v.length) return { answer: `ไม่พบข้อมูลตามเงื่อนไข ${scopeAll(f)} ครับ`, charts: [], steps, matched: true };
+      const all = SUMMABLE.has(metric) ? db.kpis(f)[metric] : null;
+      const word = bottom ? "ต่ำสุด" : "สูงสุด";
+      let text = `${scopeAll(f)} ${DIM_NAME[rankDim]}ที่มี${mName}${word}คือ **${d.labels[0]}** ที่ ${fmt(metric, v[0])}`;
+      if (all) text += ` คิดเป็น ${pct(v[0], all)}% ของทั้งหมด`;
+      if (p.limit && p.limit > 1) {
+        text += `\n\n${p.limit} อันดับ${bottom ? "ท้าย" : "แรก"}: ${d.labels.map((l, i) => `${i + 1}. ${l} (${fmt(metric, v[i])})`).join(", ")}`;
+      } else if (v.length >= 2) {
+        text += ` รองลงมาคือ ${d.labels[1]} (${fmt(metric, v[1])})`;
+        if (v.length >= 3) text += ` ส่วน${bottom ? "สูงสุด" : "ต่ำสุด"}คือ ${d.labels.at(-1)} (${fmt(metric, v.at(-1))})`;
+      }
+      if (metric === "margin_pct" && rankDim === "product") text += "\n\nอัตรากำไรต่อสินค้าคงที่ทั้งปี เพราะราคาขายและต้นทุนต่อหน่วยไม่เปลี่ยน";
+      const type = rankDim === "branch" || rankDim === "category" ? "bar" : "horizontal_bar";
+      chart(type, `${mName}ตาม${DIM_NAME[rankDim]} ${scopeAll(f)}`.trim(), "query_sales", params, d);
+      return { answer: text, charts, steps, matched: true };
+    }
+
+    // 5) ตัวเลขรวม (มีตัวชี้วัดหรือมีตัวกรองแต่ไม่ได้ถามแยกกลุ่ม)
+    if (p.metricFound || Object.keys(f).length || p.intent.trend) {
+      steps.push({ tool: "query_sales", input: { metric, group_by: "none", ...(filters && { filters }) } });
+      const k = db.kpis(f);
+      if (!k.bills) return { answer: `ไม่พบข้อมูลตามเงื่อนไข ${scopeAll(f)} ครับ`, charts, steps, matched: true };
+      let text = `${scopeAll(f)}: ${mName} **${fmt(metric, k[metric])}**`;
+      const extra = [["sales", "ยอดขาย"], ["profit", "กำไรขั้นต้น"], ["margin_pct", "อัตรากำไร"], ["bills", "จำนวนบิล"], ["quantity", "จำนวนชิ้น"], ["avg_bill", "เฉลี่ยต่อบิล"]]
+        .filter(([m]) => m !== metric).map(([m, n]) => `${n} ${fmt(m, k[m])}`);
+      text += `\n\n${extra.join(" · ")}`;
+      const single = f.month_from && f.month_from === f.month_to;
+      const params = single
+        ? { metric, group_by: "category", ...(filters && { filters }) }
+        : { metric, group_by: "month", ...(filters && { filters }) };
+      const d = run("query_sales", params);
+      if (!single) { const t = trendSentence("month", d.labels, d.series[0].values, metric); if (t) text += `\n\n${t}`; }
+      chart(single ? "doughnut" : "line", `${mName}${single ? "ตามหมวดสินค้า" : "รายเดือน"} ${scopeAll(f)}`.trim(), "query_sales", params, d);
+      return { answer: text, charts, steps, matched: true };
+    }
+
+    return {
+      answer: "ขออภัยครับ โหมดเดโมยังไม่เข้าใจคำถามนี้ ลองถามโดยระบุสิ่งที่อยากรู้ เช่น\n- สาขาไหนขายดีที่สุด\n- ยอดขายรายเดือนของหมวดมือถือ\n- สัดส่วนกำไรตามหมวดสินค้า\n- พนักงานคนไหนทำยอดได้ดีที่สุด 5 อันดับ\n- ไตรมาส 3 สาขาชลบุรีทำได้ตามเป้าไหม",
+      charts: [], steps, matched: false,
+    };
+  }
+
+  return { answer: respond, parse };
+}

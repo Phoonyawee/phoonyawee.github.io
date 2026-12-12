@@ -1,6 +1,8 @@
 // หน้า dashboard: กราฟพื้นฐานคำนวณใน browser ได้เลย (ใช้ได้บน GitHub Pages)
-// ส่วน "ถาม AI" ส่งคำถามไป backend ที่คุยกับ Claude + MCP server
+// ส่วน "ถาม AI": ถ้ามี backend ที่ตั้ง API key ไว้ จะส่งไปให้ Claude + MCP server
+// ถ้าไม่มี (เช่นบน GitHub Pages) จะใช้โหมดเดโม: ตอบด้วยสคริปต์จากข้อมูลจริงใน browser ไม่เรียก AI ไม่มีค่าใช้จ่าย
 import { createSalesDB } from "./lib/sales-query.js";
+import { createDemoAssistant } from "./lib/demo-assistant.js";
 import { chartCard, destroyIn, registerEntities, fmt } from "./charts.js";
 
 const $ = (id) => document.getElementById(id);
@@ -81,16 +83,18 @@ renderDashboard();
 // ---------- ถาม AI ----------
 let aiReady = false;
 const history = [];
+const demo = createDemoAssistant(db);
+const DEMO_PILL = "โหมดเดโม · ไม่เสียค่า AI";
 async function checkAi() {
   const pill = $("aiStatus");
+  pill.textContent = DEMO_PILL;
+  pill.className = "pill off";
+  if (!API && location.hostname.endsWith("github.io")) return; // บน GitHub Pages ไม่มี backend: ไม่ต้องเรียกเลย
   try {
-    const res = await fetch(`${API}/api/health`, { signal: AbortSignal.timeout(60000) }); // Render แผนฟรีอาจใช้เวลาตื่นสักพัก
-    const h = await res.json();
-    aiReady = Boolean(h.ai);
-    pill.textContent = aiReady ? "AI พร้อมใช้งาน" : "AI ปิดอยู่ (ยังไม่ได้ตั้ง API key)";
-  } catch {
-    pill.textContent = "AI ออฟไลน์ (ยังไม่ได้เชื่อม backend)";
-  }
+    const res = await fetch(`${API}/api/health`, { signal: AbortSignal.timeout(15000) });
+    aiReady = Boolean((await res.json()).ai);
+  } catch { /* ไม่มี backend -> ใช้โหมดเดโม */ }
+  pill.textContent = aiReady ? "AI พร้อมใช้งาน" : DEMO_PILL;
   pill.className = `pill ${aiReady ? "on" : "off"}`;
 }
 checkAi();
@@ -113,6 +117,21 @@ function bubble(cls, html) {
   return el;
 }
 
+function showAnswer(el, out, stepsLabel) {
+  el.innerHTML = `<div class="text">${richText(out.answer)}</div>`;
+  if (out.charts?.length) {
+    const box = document.createElement("div");
+    box.className = "charts";
+    box.append(...out.charts.map(chartCard));
+    el.append(box);
+  }
+  if (out.steps?.length) {
+    const steps = out.steps.map((s) => `<li><b>${escapeHtml(s.tool)}</b> <code>${escapeHtml(JSON.stringify(s.input))}</code></li>`).join("");
+    el.insertAdjacentHTML("beforeend",
+      `<details class="steps"><summary>${stepsLabel} ${out.steps.length} ครั้ง</summary><ol>${steps}</ol></details>`);
+  }
+}
+
 $("askForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const question = $("question").value.trim();
@@ -121,8 +140,11 @@ $("askForm").addEventListener("submit", async (e) => {
   $("question").value = "";
 
   if (!aiReady) {
-    bubble("msg-a error", `<div class="text">ตอนนี้ยังถาม AI ไม่ได้ เพราะ backend ยังไม่ได้เชื่อมต่อ
-กราฟและตัวกรองด้านล่างยังใช้งานได้ตามปกติ</div>`);
+    const out = demo.answer(question);
+    const answer = bubble("msg-a", "");
+    showAnswer(answer, out, "สคริปต์เดโมเรียก tools");
+    answer.insertAdjacentHTML("afterbegin", `<div class="demo-tag">โหมดเดโม · ตอบด้วยสคริปต์จากข้อมูลจริง ไม่ได้เรียก AI</div>`);
+    answer.scrollIntoView({ behavior: "smooth", block: "nearest" });
     return;
   }
   const answer = bubble("msg-a", `<div class="text thinking">กำลังวิเคราะห์ข้อมูล</div>`);
@@ -136,18 +158,7 @@ $("askForm").addEventListener("submit", async (e) => {
     });
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-    answer.innerHTML = `<div class="text">${richText(out.answer)}</div>`;
-    if (out.charts?.length) {
-      const box = document.createElement("div");
-      box.className = "charts";
-      box.append(...out.charts.map(chartCard));
-      answer.append(box);
-    }
-    if (out.steps?.length) {
-      const steps = out.steps.map((s) => `<li><b>${escapeHtml(s.tool)}</b> <code>${escapeHtml(JSON.stringify(s.input))}</code></li>`).join("");
-      answer.insertAdjacentHTML("beforeend",
-        `<details class="steps"><summary>AI เรียก MCP tools ${out.steps.length} ครั้ง</summary><ol>${steps}</ol></details>`);
-    }
+    showAnswer(answer, out, "AI เรียก MCP tools");
     history.push({ role: "user", text: question }, { role: "assistant", text: out.answer });
   } catch (err) {
     answer.className = "msg-a error";

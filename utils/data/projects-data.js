@@ -3,7 +3,7 @@ export const projectsData = [
     id: 6,
     name: "AI Sales Dashboard",
     description:
-      "A sales dashboard you can question in Thai: Claude picks MCP tools to query 10,000+ sales records, then renders bar, line and pie charts from the real numbers, alongside filters and KPIs that run in the browser.",
+      "A sales dashboard you can question in Thai: Claude picks MCP tools to query 10,000+ sales records, then renders bar, line and pie charts from the real numbers, alongside filters and KPIs that run in the browser. The live demo runs a free scripted mode that answers in the browser without calling the AI.",
     tools: ["Claude API", "MCP", "Node.js", "Chart.js"],
     role: "Full Stack Developer",
     code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/projects/ai-sales-dashboard",

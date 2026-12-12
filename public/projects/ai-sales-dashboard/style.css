@@ -83,3 +83,4 @@ th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: rig
 th:first-child, td:first-child { text-align: left; }
 th { color: var(--text-secondary); font-weight: 500; position: sticky; top: 0; background: var(--surface-1); }
 .foot { text-align: center; }
+.demo-tag { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
