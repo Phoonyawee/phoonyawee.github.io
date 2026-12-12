@@ -5,13 +5,6 @@ import { projectsData } from '@/utils/data/projects-data';
 function Blog() {
   const products = [
     {
-      id: 1,
-      name: "VS ♡ MODE — ปะทะหัวใจ",
-      description: "Crossover dating sim แฟนเมด เลือกนักสู้แล้วออกไปพิชิตหัวใจสาวๆ ทุกเส้นทางมีตอนจบของตัวเอง",
-      tags: ["HTML", "CSS", "JavaScript"],
-      link: "https://phoonyawee.github.io/vs-heart-mode/",
-    },
-    {
       "id": 2,
       "name": "Shards of Arcania — เศษแสงแห่งอาร์คาเนีย",
       "description": "เกม RPG แฟนตาซี จัดทีม 3 นักเดินทาง ต่อสู้แบบผลัดตา เก็บเลเวล และเลือกชะตาของโลกผ่านตอนจบ 2 แบบ",
@@ -66,7 +59,29 @@ function Blog() {
         </div>
       </div>
 
-      <h2 className="px-4 mb-5 text-xl font-semibold text-[#16f2b3]">Game</h2>
+      <h2 className="px-4 mb-5 text-xl font-semibold text-[#16f2b3]">Projects</h2>
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5 lg:gap-8 px-4">
+        {projectsData.filter((project) => project.demo || project.code).map((project) => (
+          <article key={project.id} className="rounded-xl border border-[#2d2d6b] bg-[#0d1224] p-6 shadow-lg">
+            <h3 className="text-[#16f2b3] font-semibold text-lg mb-2">{project.name}</h3>
+            <p className="text-gray-400 text-sm leading-relaxed mb-4">{project.description}</p>
+            <div className="flex flex-wrap gap-3">
+              {project.demo && (
+                <a href={project.demo} target="_blank" rel="noopener noreferrer" className="inline-flex rounded-md bg-[#16f2b3] px-4 py-2 font-semibold text-[#0d3320] transition hover:bg-white">
+                  Live Demo
+                </a>
+              )}
+              {project.code && (
+                <a href={project.code} target="_blank" rel="noopener noreferrer" className="inline-flex rounded-md border border-[#16f2b3] px-4 py-2 font-semibold text-[#16f2b3] transition hover:bg-[#16f2b3] hover:text-[#0d3320]">
+                  View source
+                </a>
+              )}
+            </div>
+          </article>
+        ))}
+      </div>
+
+      <h2 className="px-4 mt-10 mb-5 text-xl font-semibold text-[#16f2b3]">Minigames</h2>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5 lg:gap-8 px-4">
         {products.map((product) => (
@@ -97,28 +112,6 @@ function Blog() {
               เล่นเกม →
             </div>
           </Link>
-        ))}
-      </div>
-
-      <h2 className="px-4 mt-10 mb-5 text-xl font-semibold text-[#16f2b3]">Projects</h2>
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5 lg:gap-8 px-4">
-        {projectsData.filter((project) => project.demo || project.code).map((project) => (
-          <article key={project.id} className="rounded-xl border border-[#2d2d6b] bg-[#0d1224] p-6 shadow-lg">
-            <h3 className="text-[#16f2b3] font-semibold text-lg mb-2">{project.name}</h3>
-            <p className="text-gray-400 text-sm leading-relaxed mb-4">{project.description}</p>
-            <div className="flex flex-wrap gap-3">
-              {project.demo && (
-                <a href={project.demo} target="_blank" rel="noopener noreferrer" className="inline-flex rounded-md bg-[#16f2b3] px-4 py-2 font-semibold text-[#0d3320] transition hover:bg-white">
-                  Live Demo
-                </a>
-              )}
-              {project.code && (
-                <a href={project.code} target="_blank" rel="noopener noreferrer" className="inline-flex rounded-md border border-[#16f2b3] px-4 py-2 font-semibold text-[#16f2b3] transition hover:bg-[#16f2b3] hover:text-[#0d3320]">
-                  View source
-                </a>
-              )}
-            </div>
-          </article>
         ))}
       </div>
     </div>
