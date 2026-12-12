@@ -249,3 +249,28 @@ footer.foot { text-align: center; color: var(--text-secondary); font-size: 12px;
 .thinking::after { content: "…"; animation: dots 1.2s steps(3) infinite; }
 @keyframes dots { 0% { content: "."; } 33% { content: ".."; } 66% { content: "..."; } }
 @media (max-width: 600px) { .msg-q { max-width: 95%; } .msg-a .charts { grid-template-columns: 1fr; } }
+
+/* ---------- กำลังแพทย์ + ลองปรับดูผล ---------- */
+#capTable td .sub { display: block; font-size: 12px; color: var(--text-secondary); }
+#capTable tr.pick { cursor: pointer; }
+#capTable tr.pick:hover td { background: var(--surface-2); }
+#capTable tr.on td { background: var(--accent-soft); }
+.whatif { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 14px; }
+.wi-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.wi-head h3 { font-size: 15px; font-weight: 600; }
+.wi-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.wi-controls label { display: grid; gap: 3px; }
+.wi-controls label span { font-size: 12px; color: var(--text-secondary); }
+.wi-controls select, .wi-controls input { font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-1); color: var(--text-primary); }
+.wi-controls input[type=number] { width: 96px; }
+.wi-quick { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.wi-quick .btn { padding: 6px 12px; font-size: 13px; }
+.wi-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.wi-tile { padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); }
+.wi-tile .label { font-size: 13px; color: var(--text-secondary); }
+.wi-tile .value { font-size: 24px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.wi-tile .value small { font-size: 13px; font-weight: 400; color: var(--text-secondary); margin-left: 3px; }
+.wi-tile .was { font-size: 12px; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.wi-tile .ico { width: 16px; height: 16px; font-size: 10px; }
+.wi-summary { font-size: 14px; }
+@media (max-width: 860px) { .wi-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wi-quick { margin-left: 0; } }

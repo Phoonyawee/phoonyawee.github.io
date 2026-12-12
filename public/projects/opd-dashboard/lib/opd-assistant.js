@@ -1,6 +1,7 @@
 // ผู้ช่วยโหมดออฟไลน์ของ OPD: จับคำสำคัญในคำถาม แล้วตอบจากสถิติจริงของข้อมูลบนหน้า (ไม่เรียก AI ไม่มีค่าใช้จ่าย)
 // ตอบได้เฉพาะคำถามแบบตัวอย่าง คำถามอิสระให้ใช้โหมด AI จริง
 import { CLINICS, STAGES, computeStats, insights, bottleneck, toHHMM } from "./opd-stats.js";
+import { capacityOverview, clinicBaseline, whatIf, describeWhatIf, MAX_DOCTORS } from "./opd-capacity.js";
 
 export const OPD_EXAMPLES = [
   "ตอนนี้ติดคอขวดที่จุดไหน",
@@ -8,6 +9,8 @@ export const OPD_EXAMPLES = [
   "walk-in รอนานกว่าคนไข้นัดแค่ไหน",
   "มาช่วงกี่โมงรอหมอนานที่สุด",
   "ใครรอนานที่สุดตอนนี้",
+  "แพทย์พอไหม ควรเพิ่มที่คลินิกไหน",
+  "ถ้าศัลยกรรมเริ่มตรวจตรงเวลา จะรอน้อยลงเท่าไร",
 ];
 
 const MIN = "เวลา (นาที)", PPL = "จำนวน (คน)";
@@ -16,6 +19,7 @@ const nf = (v) => (v == null ? "–" : Number(v).toLocaleString("th-TH"));
 const stageOf = (key) => STAGES.find((s) => s.key === key);
 
 const INTENTS = [
+  ["capacity", /(แพทย์|หมอ)(ไม่)?พอ|เพิ่ม(แพทย์|หมอ)|กำลังแพทย์|(แพทย์|หมอ)กี่คน|กี่คน.*(แพทย์|หมอ)|ตรงเวลา|what-?if|ถ้า.*(เริ่ม|เพิ่ม|ตรวจเร็ว)/],
   ["bottleneck", /คอขวด|ติดตรงไหน|ติดที่|จุดไหน(?:ช้า|นาน)|ขั้นไหน|จุดไหน/],
   ["waiting", /ใคร|คิวไหน|คนไหน|รอนานที่สุดตอนนี้|ค้าง/],
   ["type", /walk-?in|วอล์?คอิน|นัด/],
@@ -36,6 +40,7 @@ export function answerOpd(question, visits, settings) {
   const where = clinic ? `${clinic}: ` : "";
 
   switch (intent) {
+    case "capacity": return answerCapacity(visits, settings, clinic, steps);
     case "bottleneck": {
       const hot = bottleneck(st);
       const s = st.stage.find((x) => x.key === hot);
@@ -133,3 +138,59 @@ export function answerOpd(question, visits, settings) {
   };
 }
 
+
+// กำลังแพทย์: ไม่ระบุคลินิก = สรุปทุกคลินิก, ระบุคลินิก = ลองเริ่มตรงเวลาและเพิ่มแพทย์ 1 คน
+function answerCapacity(visits, settings, clinic, steps) {
+  const limit = settings.limits.doctor;
+  const capChart = (w, title) => ({
+    type: "bar", title, labels: w.hourly.labels, metric_label: "จำนวน (คน/ชั่วโมง)",
+    series: [
+      { name: "คนไข้พร้อมพบแพทย์", values: w.hourly.demand },
+      { name: "ค่าเดิม", values: w.hourly.capacityBefore, as: "line", stepped: true },
+      { name: "ลองปรับ", values: w.hourly.capacityAfter, as: "line", stepped: true, dashed: true },
+    ],
+  });
+  const tail = "\n(ค่าประมาณจากแบบจำลองคิว ลองปรับเองได้ที่ส่วน \"กำลังแพทย์เทียบจำนวนคนไข้\")";
+
+  if (!clinic) {
+    const rows = capacityOverview(visits, settings, CLINICS);
+    const need = rows.filter((r) => r.p90 != null && r.p90 > limit);
+    steps = [{ tool: "doctor_capacity", input: {} }];
+    if (!need.length) return { answer: `ทุกคลินิก 90% ของคนไข้ได้พบแพทย์ภายใน ${limit} นาทีแล้ว แพทย์เพียงพอกับคนไข้ชุดนี้${tail}`, charts: [], steps };
+    const lines = need.sort((a, b) => b.p90 - a.p90).map((r) => {
+      const late = r.lateMinutes > 15;
+      if (late && r.needed == null) return `- **${r.clinic}** เริ่มตรวจช้า ${r.lateMinutes} นาที เพิ่มแพทย์อย่างเดียวไม่พอ ถ้าเริ่มตรงเวลา 90% จะได้พบแพทย์ภายใน ${r.onTimeP90} นาที` + (r.neededOnTime > r.doctors ? ` และควรมีแพทย์ ${r.neededOnTime} คน` : "");
+      if (late) return `- **${r.clinic}** เริ่มตรงเวลาช่วยได้ (${r.p90} → ${r.onTimeP90} นาที) หรือเพิ่มแพทย์เป็น ${r.needed} คน`;
+      if (r.needed == null) return `- **${r.clinic}** คนมารอก่อนแพทย์เริ่มตรวจ ${r.readyBeforeStart} คน เพิ่มแพทย์อย่างเดียวไม่พอ ต้องเริ่มเร็วขึ้นหรือกระจายเวลานัด`;
+      const early = r.readyBeforeStart >= r.patients * 0.1 ? ` · มีคนรอก่อนแพทย์เริ่มตรวจ ${r.readyBeforeStart} คน` : "";
+      return `- **${r.clinic}** แพทย์ ${r.doctors} คน ควรเป็น ${r.needed} คน (ช่วง ${r.peak?.label ?? "-"} คนมา ${r.peak?.demand ?? "-"} คน แพทย์รับได้ ${r.peak?.capacity ?? "-"} คน${early})`;
+    });
+    return {
+      answer: `คลินิกที่ 90% ของคนไข้ยังรอพบแพทย์เกิน ${limit} นาที:\n${lines.join("\n")}${tail}`,
+      charts: [{ type: "bar", title: "90% ได้พบแพทย์ภายใน (แบบจำลอง)", labels: rows.map((r) => r.clinic), metric_label: "เวลา (นาที)",
+        series: [{ name: "ค่าเดิม", values: rows.map((r) => r.p90) }, { name: "ลองปรับ", values: rows.map((r) => r.onTimeP90 ?? r.p90) }] }],
+      steps,
+    };
+  }
+
+  if (!visits.some((v) => v.clinic === clinic)) return { answer: `ไม่มีคนไข้ของ${clinic}ในข้อมูลชุดนี้`, charts: [], steps };
+  const base = clinicBaseline(visits, settings, clinic);
+  const late = base.start - settings.docStart;
+  const onTime = late > 0 ? whatIf(base, { start: settings.docStart }, limit) : null;
+  const plus = whatIf(base, { doctors: Math.min(MAX_DOCTORS, base.doctors + 1) }, limit);
+  const best = onTime && onTime.after.p90 <= plus.after.p90 ? onTime : plus;
+  steps = [{ tool: "doctor_capacity", input: { clinic } },
+    ...(onTime ? [{ tool: "doctor_capacity", input: { clinic, start: toHHMM(settings.docStart) } }] : []),
+    { tool: "doctor_capacity", input: { clinic, doctors: plus.after.doctors } }];
+  const lines = [
+    `${clinic} ตอนนี้: ${describeWhatIf(whatIf(base, {}, limit), limit)}`,
+    ...(onTime ? [`- ${describeWhatIf(onTime, limit)}`] : [`- แพทย์เริ่มตรวจตรงเวลาแล้ว (${toHHMM(base.start)})`]),
+    `- ${describeWhatIf(plus, limit)}`,
+  ];
+  const verdict = onTime && best === onTime ? "**เริ่มตรวจตรงเวลาได้ผลมากกว่าเพิ่มแพทย์**" : "**เพิ่มแพทย์ได้ผลมากกว่า**";
+  return {
+    answer: `${lines.join("\n")}\n${verdict}${tail}`,
+    charts: [capChart(best, `${clinic}: คนไข้พร้อมพบแพทย์ กับที่แพทย์รับได้`)],
+    steps,
+  };
+}

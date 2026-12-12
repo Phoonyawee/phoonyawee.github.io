@@ -89,6 +89,35 @@
       <div class="table-wrap" id="clinicTable"></div>
     </section>
 
+    <section class="card" id="capacity">
+      <div class="card-head">
+        <h2>กำลังแพทย์เทียบจำนวนคนไข้</h2>
+        <p class="hint">แบบจำลองคิวพบแพทย์จากข้อมูลชุดนี้ · ทุกประเภทและทุกสิทธิ์ · เป้า: 90% ของคนไข้รอพบแพทย์ไม่เกิน <b id="capLimit">60</b> นาที</p>
+      </div>
+      <div class="table-wrap" id="capTable"></div>
+
+      <div class="whatif">
+        <div class="wi-head">
+          <h3>ลองปรับดูผล</h3>
+          <p class="hint" id="wiAssume"></p>
+        </div>
+        <form class="wi-controls" id="wiForm" novalidate>
+          <label><span>คลินิก</span><select id="wiClinic"></select></label>
+          <label><span>แพทย์ (คน)</span><input type="number" id="wiDoctors" min="1" max="12" step="1"></label>
+          <label><span>เริ่มตรวจ</span><input type="time" id="wiStart"></label>
+          <label><span>ตรวจคนละ (นาที)</span><input type="number" id="wiSvc" min="1" max="120" step="1"></label>
+          <div class="wi-quick" role="group" aria-label="ปรับด่วน">
+            <button type="button" class="btn ghost" data-wi="ontime">เริ่มตรงเวลา</button>
+            <button type="button" class="btn ghost" data-wi="plus">+1 แพทย์</button>
+            <button type="button" class="btn ghost" data-wi="reset">ค่าเดิม</button>
+          </div>
+        </form>
+        <div class="wi-tiles" id="wiTiles" aria-live="polite"></div>
+        <p class="wi-summary" id="wiSummary"></p>
+        <div class="grid" id="wiCharts"></div>
+      </div>
+    </section>
+
     <h2 class="section-title">ช่วงเวลา</h2>
     <section class="grid" id="chartsTime"></section>
 

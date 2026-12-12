@@ -8,6 +8,9 @@ import {
   CLINICS, VISIT_TYPES, RIGHTS, OUTCOMES, LWBS, STAGES, TIME_FIELDS, DEFAULT_SETTINGS,
   analyzeVisit, computeStats, insights, bottleneck, validateVisit, median, mean, p90, toHHMM,
 } from "../../../public/projects/opd-dashboard/lib/opd-stats.js";
+import {
+  capacityOverview, clinicBaseline, whatIf, describeWhatIf, peakHour, doctorsNeeded, MAX_DOCTORS,
+} from "../../../public/projects/opd-dashboard/lib/opd-capacity.js";
 
 export const MAX_VISITS = 2000;
 const TIME_KEYS = TIME_FIELDS.map(([k]) => k);
@@ -237,6 +240,72 @@ export function createOpdServer({ visits, settings }) {
           stage_minutes: Object.fromEntries(STAGES.filter((s) => v.stages[s.key] != null).map((s) => [s.name, v.stages[s.key]])),
           outcome: v.outcome || null,
         })),
+      };
+    })
+  );
+
+  server.registerTool(
+    "doctor_capacity",
+    {
+      title: "Doctor capacity and what-if",
+      description:
+        "กำลังแพทย์เทียบจำนวนคนไข้รายชั่วโมง ด้วยแบบจำลองคิวพบแพทย์จากข้อมูลชุดนี้ (มาก่อนได้ก่อน ตามเวลาที่คัดกรองเสร็จ)\n" +
+        "ไม่ใส่ clinic = ตารางทุกคลินิก: จำนวนแพทย์ที่เห็นในข้อมูล เวลาเริ่มตรวจ เวลาตรวจต่อคน ชั่วโมงที่คนมาเกินที่รับได้ " +
+        "P90 ของเวลารอพบแพทย์ ถ้าเริ่มตรงเวลาจะเป็นเท่าไร และต้องมีแพทย์กี่คนจึงจะให้ 90% รอไม่เกินเกณฑ์\n" +
+        "ใส่ clinic = ลองปรับ (what-if): doctors, start, service_minutes (ไม่ใส่ = ค่าเดิมจากข้อมูล) คืนผลก่อน/หลัง และ labels/series รายชั่วโมง " +
+        "(ใช้เป็น source ของกราฟ chart_type bar ได้: แท่ง = คนไข้พร้อมพบแพทย์ เส้น = ที่แพทย์รับได้)\n" +
+        "เป็นการประมาณจากแบบจำลอง ไม่ได้รวมการเรียกตามเวลานัด ควรบอกผู้ใช้ว่าเป็นค่าประมาณ",
+      inputSchema: {
+        clinic: z.enum(CLINICS).optional(),
+        doctors: z.number().int().min(1).max(MAX_DOCTORS).optional().describe("จำนวนแพทย์ที่อยากลอง"),
+        start: z.string().regex(/^\d{1,2}:\d{2}$/).optional().describe("เวลาเริ่มตรวจที่อยากลอง HH:MM"),
+        service_minutes: z.number().int().min(1).max(120).optional().describe("เวลาตรวจต่อคนที่อยากลอง (นาที)"),
+      },
+    },
+    tool(({ clinic, doctors, start, service_minutes }) => {
+      const limit = settings.limits.doctor;
+      const target = `90% ของคนไข้รอพบแพทย์ไม่เกิน ${limit} นาที`;
+      if (!clinic) {
+        return {
+          target,
+          scheduled_start: toHHMM(settings.docStart),
+          clinics: capacityOverview(visits, settings, CLINICS).map((r) => ({
+            clinic: r.clinic, patients: r.patients,
+            doctors_seen: r.doctors, start: toHHMM(r.start), late_start_minutes: r.lateMinutes, service_minutes: r.svc,
+            estimated: Object.keys(r.guessed).filter((k) => r.guessed[k]),
+            ready_before_doctor_start: r.readyBeforeStart,
+            busiest_hour: r.peak ? { hour: r.peak.label, ready_patients: r.peak.demand, doctor_capacity: r.peak.capacity } : null,
+            wait_minutes: { median: r.median, p90: r.p90, over_limit: r.over },
+            p90_if_start_on_time: r.onTimeP90,
+            doctors_needed: r.needed ?? "เพิ่มแพทย์อย่างเดียวไม่พอ (คนมารอก่อนแพทย์เริ่มนานเกินไป)",
+            doctors_needed_if_on_time: r.neededOnTime,
+          })),
+        };
+      }
+      if (!visits.some((v) => v.clinic === clinic)) throw new Error(`ไม่มีคนไข้ของ${clinic}ในข้อมูลชุดนี้`);
+      const base = clinicBaseline(visits, settings, clinic);
+      const startMin = start != null ? Number(start.split(":")[0]) * 60 + Number(start.split(":")[1]) : undefined;
+      if (startMin != null && (startMin < 0 || startMin >= 24 * 60)) throw new Error("start ต้องเป็นเวลา HH:MM");
+      const w = whatIf(base, { doctors, start: startMin, svc: service_minutes }, limit);
+      const fmt = (x) => ({ doctors: x.doctors, start: toHHMM(x.start), service_minutes: x.svc, wait_median: x.median, wait_p90: x.p90, over_limit: x.over, last_patient_done: toHHMM(x.lastEnd) });
+      const changed = w.after.doctors !== w.before.doctors || w.after.start !== w.before.start || w.after.svc !== w.before.svc;
+      const peak = peakHour(w);
+      return {
+        clinic, patients: w.patients, target,
+        baseline_from_data: fmt(w.before),
+        scenario: changed ? fmt(w.after) : null,
+        summary: describeWhatIf(w, limit),
+        busiest_hour: peak ? { hour: peak.label, ready_patients: peak.demand, doctor_capacity: peak.capacity } : null,
+        doctors_needed: doctorsNeeded(base, { limit }) ?? "เพิ่มแพทย์อย่างเดียวไม่พอ",
+        labels: w.hourly.labels,
+        series: [
+          { name: "คนไข้พร้อมพบแพทย์", values: w.hourly.demand },
+          { name: "ค่าเดิม", values: w.hourly.capacityBefore, as: "line", stepped: true },
+          ...(changed ? [{ name: "ลองปรับ", values: w.hourly.capacityAfter, as: "line", stepped: true, dashed: true }] : []),
+        ],
+        wait_by_hour: { labels: w.hourly.labels, before: w.hourly.waitBefore, after: changed ? w.hourly.waitAfter : null },
+        metric_label: "จำนวน (คน/ชั่วโมง)",
+        note: "series ค่าเดิม/ลองปรับ = จำนวนที่แพทย์รับได้ต่อชั่วโมง ตัวเลขเป็นค่าประมาณจากแบบจำลอง",
       };
     })
   );

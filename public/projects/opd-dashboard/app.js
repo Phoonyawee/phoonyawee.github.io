@@ -7,6 +7,7 @@ import { generateSample, SAMPLE_AS_OF } from "./lib/sample-data.js";
 import { chartCard, destroyIn, registerEntities } from "./charts.js";
 import { answerOpd, OPD_EXAMPLES } from "./lib/opd-assistant.js";
 import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
+import { capacityOverview, clinicBaseline, whatIf, describeWhatIf, MAX_DOCTORS } from "./lib/opd-capacity.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -20,6 +21,7 @@ registerEntities(STAGE_NAMES);
 registerEntities(CLINICS);
 registerEntities(VISIT_TYPES);
 registerEntities(RIGHTS);
+registerEntities(["คนไข้พร้อมพบแพทย์", "ค่าเดิม", "ลองปรับ"]);
 
 const state = {
   visits: [],
@@ -69,8 +71,9 @@ function render() {
   $("asOfLabel").textContent = toHHMM(state.settings.asOf);
   $("sampleBadge").hidden = !state.visits.some((v) => v.sample);
   renderRecords();
-  for (const box of [$("chartsTime"), $("chartsMore")]) { destroyIn(box); box.innerHTML = ""; }
+  for (const box of [$("chartsTime"), $("chartsMore"), $("wiCharts")]) { destroyIn(box); box.innerHTML = ""; }
   if (!has) return;
+  renderCapacity();
 
   const st = computeStats(state.visits, state.settings, state.filters);
   const L = state.settings.limits;
@@ -166,6 +169,123 @@ function render() {
   });
   addChart($("chartsMore"), { type: "doughnut", title: "สิทธิ์การรักษา", labels: [...st.counts.right.keys()], series: [{ name: "คนไข้", values: [...st.counts.right.values()] }], metric_label: PPL });
 }
+
+// ---------- กำลังแพทย์เทียบจำนวนคนไข้ + ลองปรับดูผล ----------
+// ใช้คนไข้ทุกคนของคลินิก (ไม่สนตัวกรองประเภท/สิทธิ์) เพราะแพทย์ตรวจทุกคนในคิวเดียวกัน
+const wi = { clinic: null, base: null };
+
+function renderCapacity() {
+  const limit = state.settings.limits.doctor;
+  $("capLimit").textContent = limit;
+  const rows = capacityOverview(state.visits, state.settings, [...new Set([...CLINICS, ...state.visits.map((v) => v.clinic)])]);
+  if (!rows.some((r) => r.clinic === wi.clinic)) {
+    wi.clinic = state.filters.clinic && rows.some((r) => r.clinic === state.filters.clinic)
+      ? state.filters.clinic
+      : [...rows].sort((a, b) => (b.p90 ?? 0) - (a.p90 ?? 0))[0]?.clinic ?? null;
+  }
+  const star = (g) => (g ? `<span title="ประมาณ: ยังไม่มีข้อมูลพอ">*</span>` : "");
+  const neededCell = (r) => {
+    if (r.needed != null && r.needed <= r.doctors) return `${icon("good")} พอแล้ว`;
+    if (r.needed != null) return `${nf(r.needed)} คน <span class="sub">เพิ่ม ${nf(r.needed - r.doctors)} คน${r.neededOnTime != null && r.neededOnTime < r.needed ? ` · เริ่มตรงเวลาใช้ ${nf(r.neededOnTime)} คน` : ""}</span>`;
+    if (r.neededOnTime != null) return `${icon("warning")} ต้องเริ่มตรงเวลา <span class="sub">แล้วใช้แพทย์ ${nf(r.neededOnTime)} คน</span>`;
+    return `${icon("critical")} เพิ่มแพทย์อย่างเดียวไม่พอ <span class="sub">คนมารอก่อนแพทย์เริ่มตรวจนานเกินไป</span>`;
+  };
+  $("capTable").innerHTML = `<table><thead><tr><th>คลินิก</th><th>คนไข้</th><th>แพทย์</th><th>เริ่มตรวจ</th><th>ตรวจ/คน</th><th>มารอก่อนแพทย์เริ่ม</th><th>ชั่วโมงที่แน่นที่สุด</th><th>90% ได้พบแพทย์ภายใน</th><th class="left">แพทย์ที่ต้องมี</th></tr></thead><tbody>${
+    rows.map((r) => {
+      const lvl = levelOf(r.p90, limit);
+      return `<tr class="pick${r.clinic === wi.clinic ? " on" : ""}" data-clinic="${esc(r.clinic)}" tabindex="0" title="ลองปรับคลินิกนี้">
+        <td>${esc(r.clinic)}</td><td>${nf(r.patients)}</td><td>${nf(r.doctors)}${star(r.guessed.doctors)}</td>
+        <td>${toHHMM(r.start)}${star(r.guessed.start)}${r.lateMinutes > 15 ? `<span class="sub">${icon("warning")} ช้า ${nf(r.lateMinutes)} นาที</span>` : ""}</td>
+        <td>${nf(r.svc)} นาที${star(r.guessed.svc)}</td>
+        <td>${nf(r.readyBeforeStart)} คน</td>
+        <td>${r.peak ? `${r.peak.label}<span class="sub">มา ${nf(r.peak.demand)} · รับได้ ${nf(r.peak.capacity, 1)} คน</span>` : "–"}</td>
+        <td>${lvl ? icon(lvl) : ""}${nf(r.p90)} นาที${r.onTimeP90 != null ? `<span class="sub">ถ้าเริ่มตรงเวลา ${nf(r.onTimeP90)} นาที</span>` : ""}</td>
+        <td class="left">${neededCell(r)}</td></tr>`;
+    }).join("")}</tbody></table>
+    ${rows.some((r) => Object.values(r.guessed).some(Boolean)) ? `<p class="hint">* ประมาณ เพราะคลินิกนั้นยังไม่มีข้อมูลการตรวจพอ</p>` : ""}`;
+
+  $("wiClinic").innerHTML = rows.map((r) => opt(r.clinic)).join("");
+  $("wiClinic").value = wi.clinic ?? "";
+  resetWhatIf();
+}
+
+function resetWhatIf() {
+  if (!wi.clinic) return;
+  wi.base = clinicBaseline(state.visits, state.settings, wi.clinic);
+  $("wiDoctors").value = wi.base.doctors;
+  $("wiStart").value = toHHMM(wi.base.start);
+  $("wiSvc").value = wi.base.svc;
+  $("wiAssume").textContent = `ค่าเดิมอ่านจากข้อมูล: แพทย์ ${wi.base.doctors} คน (ห้องที่ตรวจพร้อมกันมากที่สุด) · เริ่ม ${toHHMM(wi.base.start)} (คนแรกเข้าห้องตรวจ) · ตรวจคนละ ${wi.base.svc} นาที (ค่ากลาง) · เรียกตามลำดับที่คัดกรองเสร็จ`;
+  updateWhatIf();
+}
+
+function updateWhatIf() {
+  if (!wi.base) return;
+  const limit = state.settings.limits.doctor;
+  const int = (id, lo, hi) => { const n = Math.round(Number($(id).value)); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+  const change = { doctors: int("wiDoctors", 1, MAX_DOCTORS) ?? undefined, start: toMin($("wiStart").value) ?? undefined, svc: int("wiSvc", 1, 120) ?? undefined };
+  const w = whatIf(wi.base, change, limit);
+  const b = w.before, a = w.after;
+  const changed = a.doctors !== b.doctors || a.start !== b.start || a.svc !== b.svc;
+
+  const tile = (label, after, before, unit, fmt = nf) => {
+    const diff = after - before;
+    const lvl = !changed || diff === 0 ? null : diff < 0 ? "good" : "critical";
+    const word = diff < 0 ? "ดีขึ้น" : "แย่ลง";
+    const delta = unit === "time" ? `${Math.abs(diff)} นาที` : `${nf(Math.abs(diff))} ${unit}`;
+    return `<div class="wi-tile"><div class="label">${label}</div>
+      <div class="value">${fmt(after)}${unit === "time" ? "" : `<small>${unit}</small>`}</div>
+      <div class="was">${changed ? `${lvl ? icon(lvl) : ""}เดิม ${fmt(before)}${lvl ? ` · ${word} ${delta}` : " · เท่าเดิม"}` : "ค่าเดิมจากข้อมูล"}</div></div>`;
+  };
+  $("wiTiles").innerHTML = [
+    tile("รอพบแพทย์ (ค่ากลาง)", a.median, b.median, "นาที"),
+    tile("90% ได้พบแพทย์ภายใน", a.p90, b.p90, "นาที"),
+    tile(`รอเกิน ${limit} นาที`, a.over, b.over, "คน"),
+    tile("ตรวจคนสุดท้ายเสร็จ (คาด)", a.lastEnd, b.lastEnd, "time", toHHMM),
+  ].join("");
+  $("wiSummary").innerHTML = `${a.p90 != null && a.p90 <= limit ? icon("good") : icon("warning")} ${esc(describeWhatIf(w, limit))}`;
+
+  destroyIn($("wiCharts"));
+  $("wiCharts").innerHTML = "";
+  const h = w.hourly;
+  const lines = (before, after) => [
+    { name: "ค่าเดิม", values: before, as: "line", stepped: true },
+    ...(changed ? [{ name: "ลองปรับ", values: after, as: "line", stepped: true, dashed: true }] : []),
+  ];
+  addChart($("wiCharts"), {
+    type: "bar", title: `${w.clinic}: คนไข้ที่พร้อมพบแพทย์ กับที่แพทย์รับได้`, labels: h.labels, metric_label: "จำนวน (คน/ชั่วโมง)",
+    series: [{ name: "คนไข้พร้อมพบแพทย์", values: h.demand }, ...lines(h.capacityBefore, h.capacityAfter)],
+  }, "แท่ง = คนที่คัดกรองเสร็จในชั่วโมงนั้น · เส้น = จำนวนที่แพทย์ตรวจได้ (แท่งสูงกว่าเส้น = คิวสะสม)");
+  addChart($("wiCharts"), {
+    type: "line", title: `${w.clinic}: รอพบแพทย์ ตามเวลาที่พร้อม (ค่ากลาง)`, labels: h.labels, metric_label: "เวลา (นาที)",
+    series: [{ name: "ค่าเดิม", values: h.waitBefore }, ...(changed ? [{ name: "ลองปรับ", values: h.waitAfter, dashed: true }] : [])],
+  }, "รวมเวลาที่รอก่อนแพทย์เริ่มตรวจ");
+}
+
+$("capTable").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-clinic]");
+  if (!tr) return;
+  wi.clinic = tr.dataset.clinic;
+  for (const r of $("capTable").querySelectorAll("tr[data-clinic]")) r.classList.toggle("on", r === tr);
+  $("wiClinic").value = wi.clinic;
+  resetWhatIf();
+});
+$("capTable").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("tr[data-clinic]")) e.target.click(); });
+$("wiClinic").addEventListener("change", () => {
+  wi.clinic = $("wiClinic").value;
+  for (const r of $("capTable").querySelectorAll("tr[data-clinic]")) r.classList.toggle("on", r.dataset.clinic === wi.clinic);
+  resetWhatIf();
+});
+for (const id of ["wiDoctors", "wiStart", "wiSvc"]) $(id).addEventListener("input", updateWhatIf);
+$("wiForm").addEventListener("submit", (e) => e.preventDefault());
+document.querySelector(".wi-quick").addEventListener("click", (e) => {
+  const act = e.target.dataset.wi;
+  if (!act || !wi.base) return;
+  if (act === "reset") return resetWhatIf();
+  if (act === "ontime") $("wiStart").value = toHHMM(Math.min(state.settings.docStart, wi.base.start));
+  if (act === "plus") $("wiDoctors").value = Math.min(MAX_DOCTORS, (Number($("wiDoctors").value) || wi.base.doctors) + 1);
+  updateWhatIf();
+});
 
 function renderRecords() {
   $("recCount").textContent = state.visits.length.toLocaleString("th-TH");

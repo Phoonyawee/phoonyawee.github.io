@@ -6,14 +6,15 @@ import { createOpdServer, sanitizeVisits, sanitizeSettings } from "../mcp-server
 import { toClaudeTools, chartTool, renderChart, callMcp, runAgent } from "./agent.js";
 
 export const OPD_CHART_TYPES = ["bar", "horizontal_bar", "stacked_bar", "stacked_hbar", "line", "doughnut"];
-const SOURCES = ["compare_groups"];
+const SOURCES = ["compare_groups", "doctor_capacity"];
 const CHART = chartTool({
   types: OPD_CHART_TYPES,
   sources: SOURCES,
   guide:
     "เลือกชนิดกราฟ: bar=เปรียบเทียบกลุ่ม, horizontal_bar=เรียงคลินิกจากมากไปน้อย, line=ตามชั่วโมงที่มาถึง (group_by arrival_hour), " +
     "stacked_hbar=เวลาแต่ละขั้นตอนแยกตามคลินิก (หลาย metric ใช้ stat mean), stacked_bar=จำนวนคนแยกตามมิติที่สอง (split_by), " +
-    "doughnut=สัดส่วนจำนวนคน series เดียว",
+    "doughnut=สัดส่วนจำนวนคน series เดียว, " +
+    "doctor_capacity (ใส่ clinic และค่าที่ลองปรับ) ใช้ bar เท่านั้น: แท่ง = คนไข้พร้อมพบแพทย์ เส้น = ที่แพทย์รับได้",
 });
 
 const SYSTEM = `คุณคือผู้ช่วยวิเคราะห์คิวผู้ป่วยนอก (OPD) ใน OPD Flow Dashboard ตอบเป็นภาษาไทย ผู้ใช้คือหัวหน้าพยาบาลหรือผู้บริหาร OPD
@@ -23,11 +24,13 @@ const SYSTEM = `คุณคือผู้ช่วยวิเคราะห�
 "ตอนนี้" หมายถึงเวลาที่ผู้ใช้เลือกดูข้อมูล (as_of ใน get_overview)
 
 วิธีทำงาน:
-- ตัวเลขทุกตัวในคำตอบต้องมาจากผลของ tool ห้ามเดา เริ่มจาก get_overview แล้วค่อยเจาะด้วย compare_groups หรือ list_patients
+- ตัวเลขทุกตัวในคำตอบต้องมาจากผลของ tool ห้ามเดา เริ่มจาก get_overview แล้วค่อยเจาะด้วย compare_groups, list_patients หรือ doctor_capacity
 - เวลาอธิบายสาเหตุ ให้ชี้หลักฐานจากข้อมูล เช่น แพทย์เริ่มตรวจช้า คนมากระจุกช่วงไหน walk-in รอนานกว่านัด ขั้นไหนรวมเวลารอมากสุด
   ถ้าข้อมูลบอกได้แค่ว่าเกิดอะไร แต่ไม่บอกว่าเพราะอะไร ให้พูดตรงๆ ว่าข้อมูลนี้บอกสาเหตุไม่ได้
 - ถ้าผู้ใช้ขอคำแนะนำ ให้เสนอสิ่งที่ทำได้จริงในงาน OPD 1-3 ข้อ ผูกกับตัวเลขที่เจอ
-- ถ้าคำถามเหมาะกับภาพ ให้เรียก render_chart ด้วย params เดียวกับที่ใช้ compare_groups ไม่เกิน 2 กราฟ
+- คำถามเรื่องแพทย์พอไหม ควรเพิ่มแพทย์ไหม ถ้าเริ่มตรวจตรงเวลา/เพิ่มแพทย์/ตรวจเร็วขึ้นจะเป็นอย่างไร ให้ใช้ doctor_capacity
+  (ไม่ใส่ clinic เพื่อดูทุกคลินิก แล้วใส่ clinic พร้อมค่าที่อยากลอง) บอกผลก่อน → หลัง และบอกว่าเป็นค่าประมาณจากแบบจำลอง
+- ถ้าคำถามเหมาะกับภาพ ให้เรียก render_chart ด้วย source และ params เดียวกับที่ใช้ (compare_groups หรือ doctor_capacity) ไม่เกิน 2 กราฟ
 - คำตอบสั้น 2-5 ประโยค ใช้ศัพท์ที่คนทำงาน OPD ใช้ ไม่ต้องอธิบายสิ่งที่เห็นได้จากการ์ดบนหน้าจออยู่แล้ว ไม่ต้องเล่าว่าเรียก tool อะไร
 - ใช้ "ค่ากลาง" แทน median และบอกหน่วย (นาที, คน, %) เสมอ
 - ห้ามให้คำแนะนำทางการแพทย์รายบุคคล ถ้าคำถามไม่เกี่ยวกับข้อมูลคิว OPD ชุดนี้ ให้ตอบสั้นๆ ว่าตอบได้เฉพาะเรื่องนี้ พร้อมยกตัวอย่างคำถาม`;

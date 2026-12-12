@@ -1,5 +1,6 @@
 // วาดกราฟจาก "chart spec" ด้วย Chart.js: { type, title, labels, series: [{name, values}], metric_label }
 // type: bar | horizontal_bar | stacked_bar | stacked_hbar | line | pie | doughnut
+// กราฟแท่งใส่ series ที่มี as: "line" ได้ (เส้นบนแกนเดียวกัน หน่วยเดียวกัน) และ dashed: true = เส้นประ
 
 const MAX_SLOTS = 6; // จำนวนสีหมวดหมู่ที่ผ่านการตรวจ ถ้าเกินให้รวมเป็น "อื่นๆ"
 const OTHER = "อื่นๆ";
@@ -69,17 +70,18 @@ function chartConfig(spec) {
     const series = foldSeries(spec.series);
     const single = series.length === 1;
     datasets = series.map((s, i) => {
-      const color = single ? css("--series-1") : colorFor(s.name, i);
-      if (spec.type === "line") {
+      const color = single && !slotOf.has(s.name) ? css("--series-1") : colorFor(s.name, i);
+      if (spec.type === "line" || s.as === "line") {
         return {
-          label: s.name, data: s.values, borderColor: color, backgroundColor: color,
-          borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 12, tension: 0.25,
+          type: "line", order: 0, label: s.name, data: s.values, borderColor: color, backgroundColor: color,
+          borderWidth: 2, borderDash: s.dashed ? [6, 4] : [], pointRadius: s.as === "line" ? 3 : 0, pointHoverRadius: 5, pointHitRadius: 12,
+          tension: s.as === "line" ? 0 : 0.25, stepped: s.as === "line" && s.stepped ? "middle" : false,
         };
       }
       // แท่งซ้อน: มนเฉพาะปลายแท่งบนสุด และเว้นร่อง 2px ระหว่างชิ้น
       const last = i === series.length - 1;
       return {
-        label: s.name, data: s.values, backgroundColor: color,
+        order: 1, label: s.name, data: s.values, backgroundColor: color,
         borderRadius: !stacked || last ? 4 : 0, borderSkipped: "start", maxBarThickness: 28,
         borderColor: surface, borderWidth: stacked ? (horizontal ? { right: 2 } : { top: 2 }) : 0,
       };
@@ -108,7 +110,7 @@ function chartConfig(spec) {
       plugins: {
         legend: {
           display: showLegend, position: round && innerWidth > 600 ? "right" : "top", align: "start",
-          labels: { color: css("--text-primary"), font, boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: "rectRounded" },
+          labels: { color: css("--text-primary"), font, boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: "rectRounded", sort: (a, b) => (a.datasetIndex ?? a.index) - (b.datasetIndex ?? b.index) },
         },
         tooltip: {
           callbacks: {

@@ -3,7 +3,7 @@ export const projectsData = [
     id: 7,
     name: "OPD Flow Dashboard",
     description:
-      "A hospital outpatient dashboard: enter patient visits or load a simulated morning, then see waiting time per step, the bottleneck, peak hours, patients waiting past the standard, and auto-generated insights, plus a chat that analyzes the queue through an MCP server. Data stays in the browser and resets on refresh. Type \"ขอลอง demo api หน่อย\" in the chat to switch to the live Claude API (10 questions/day).",
+      "A hospital outpatient dashboard: enter patient visits or load a simulated morning, then see waiting time per step, the bottleneck, peak hours, patients waiting past the standard, and auto-generated insights; compare doctor capacity with hourly demand and try what-if scenarios (start on time, add a doctor), plus a chat that analyzes the queue through an MCP server. Data stays in the browser and resets on refresh. Type \"ขอลอง demo api หน่อย\" in the chat to switch to the live Claude API (10 questions/day).",
     tools: ["Claude API", "MCP", "JavaScript", "Chart.js", "Healthcare"],
     role: "Full Stack Developer",
     code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/public/projects/opd-dashboard",

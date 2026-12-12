@@ -29,7 +29,7 @@ backend ตัวนี้ให้บริการสองโปรเจก
 แล้วเรียก query เดียวกับที่ AI ใช้ คำนวณคำตอบและกราฟจากข้อมูลจริงใน browser
 จึงไม่เรียก Claude API และไม่ต้องมี backend ไม่มีค่าใช้จ่าย
 
-หน้า OPD ใช้ `public/projects/opd-dashboard/lib/opd-assistant.js` ตอบคำถามแบบตัวอย่าง (คอขวด คลินิกที่ช้า walk-in กับนัด ช่วงเวลา คนที่รอนานสุด) จากสถิติจริงบนหน้า
+หน้า OPD ใช้ `public/projects/opd-dashboard/lib/opd-assistant.js` ตอบคำถามแบบตัวอย่าง (คอขวด คลินิกที่ช้า walk-in กับนัด ช่วงเวลา คนที่รอนานสุด แพทย์พอไหม/ถ้าเริ่มตรงเวลา) จากสถิติจริงบนหน้า
 
 ## ทำงานอย่างไร
 
@@ -61,7 +61,8 @@ backend ตัวนี้ให้บริการสองโปรเจก
 | ไฟล์ | หน้าที่ |
 |---|---|
 | `mcp-server/server.js` | MCP server ยอดขาย: tools `get_dataset_info`, `query_sales`, `compare_to_target` |
-| `mcp-server/opd-server.js` | MCP server OPD: tools `get_overview`, `compare_groups`, `list_patients` (คำนวณด้วย `opd-stats.js` ตัวเดียวกับหน้าเว็บ) |
+| `mcp-server/opd-server.js` | MCP server OPD: tools `get_overview`, `compare_groups`, `list_patients`, `doctor_capacity` (คำนวณด้วย `opd-stats.js` และ `opd-capacity.js` ตัวเดียวกับหน้าเว็บ) |
+| `public/projects/opd-dashboard/lib/opd-capacity.js` | กำลังแพทย์เทียบจำนวนคนไข้รายชั่วโมง + what-if: แบบจำลองคิวพบแพทย์ (จำนวนแพทย์ เวลาเริ่ม เวลาตรวจต่อคน อ่านจากข้อมูลจริง) |
 | `backend/agent.js` | วงจรถาม Claude ที่ใช้ร่วมกัน: ส่ง tools, รัน tool ผ่าน MCP, `render_chart`, วนจนได้คำตอบ |
 | `backend/sales.js` / `backend/opd.js` | system prompt, tools และกราฟของแต่ละโปรเจกต์ |
 | `backend/quota.js` | โควตาวันละ/เดือนละ ต่อโปรเจกต์ (หน่วยความจำ หรือ Upstash Redis) |
