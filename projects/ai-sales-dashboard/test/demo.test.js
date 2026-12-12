@@ -75,3 +75,23 @@ test("follow-up questions remember the previous answer", () => {
   assert.deepEqual(d.answer("แล้วระยองล่ะ").steps[0].input.filters, { branch: ["ระยอง"] });
   assert.deepEqual(d.answer("แล้วไตรมาส 2 ล่ะ").steps[0].input.filters, { branch: ["ระยอง"], month_from: "2026-04", month_to: "2026-06" });
 });
+
+test("reference words like สิ่งนั้น / มัน / ตัวนั้น point back to the first answer", () => {
+  for (const q of [
+    "ของขายดีสุด และพนักงานที่ขายสิ่งนั้นได้เยอะสุด",
+    "อะไรขายดีที่สุด แล้วใครขายมันได้มากที่สุด",
+    "สินค้าตัวไหนขายดีสุด และใครขายตัวนั้นเก่งสุด",
+  ]) {
+    const d = createDemoAssistant(createSalesDB(data));
+    const second = d.answer(q).steps[2].input;
+    assert.deepEqual([second.group_by, second.filters], ["salesperson", { product: ['โน้ตบุ๊ก Office 14"'] }], q);
+  }
+});
+
+test("'how much' questions answer with the total first", () => {
+  const d = createDemoAssistant(createSalesDB(data));
+  d.answer("ของขายดีสุด และพนักงานที่ขายสิ่งนั้นได้เยอะสุด");
+  const r = d.answer("แล้วพนักงานคนนั้นขายโน้ตบุ๊กได้แค่ไหน");
+  assert.deepEqual(r.steps[0].input.filters.salesperson, ["สุดารัตน์ คงเพชร"]);
+  assert.match(r.answer, /^โน้ตบุ๊ก.*ของสุดารัตน์ คงเพชร ทั้งปี 2569: ยอดขายรวม \*\*/);
+});
