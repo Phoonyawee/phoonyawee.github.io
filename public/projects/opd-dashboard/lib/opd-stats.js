@@ -205,68 +205,71 @@ export function computeStats(rawVisits, settings, filters = {}) {
   };
 }
 
-// ---------- สรุปอัตโนมัติ (กฎตายตัว ไม่ใช้ AI) ----------
+// ---------- จุดที่ควรดู (กฎตายตัว) ----------
+// เลือกเฉพาะเรื่องที่ตัวเลขบนการ์ดไม่ได้บอก และเขียนสั้นๆ แบบที่หัวหน้าพยาบาลจด
+// คืน [{ level: "critical"|"warning"|"info", title, detail }] เรียงจากเรื่องที่ควรดูก่อน
 export function insights(st) {
   const out = [];
   if (!st.n) return out;
-  const MIN = 3; // ข้อมูลน้อยกว่านี้ไม่สรุป
+  const MIN = 3; // กลุ่มที่เล็กกว่านี้ไม่สรุป
+  const late = (c) => (c.firstSeen != null ? c.firstSeen - st.settings.docStart : null);
 
-  // คอขวด = ขั้นที่รวมเวลารอของคนไข้ทุกคนมากที่สุด (คน×นาที) ไม่ใช่แค่ค่าเฉลี่ยของคนกลุ่มเล็ก
-  const waits = st.stage.filter((s) => !STAGES.find((x) => x.key === s.key).service && s.n >= MIN);
-  if (waits.length) {
-    const load = (s) => (s.mean || 0) * s.n;
-    const worst = waits.reduce((a, b) => (load(b) > load(a) ? b : a));
-    const all = st.stage.reduce((s, x) => s + load(x), 0);
-    out.push({ level: "info", text: `คอขวดอยู่ที่ **${worst.name}** ค่ากลาง ${worst.median} นาที (10% ที่รอนานสุดรอเกิน ${worst.p90} นาที) คิดเป็นราว ${Math.round((load(worst) / (all || 1)) * 100)}% ของเวลาทั้งหมดที่คนไข้ใช้ใน OPD` });
-  }
-
-  if (st.total.withinPct != null && st.counts.done >= MIN) {
-    const level = st.total.withinPct >= 80 ? "good" : st.total.withinPct >= 60 ? "warning" : "critical";
-    out.push({ level, text: `คนไข้ที่เสร็จแล้ว ${st.counts.done} คน ใช้เวลาไม่เกิน ${st.settings.total} นาที ${st.total.withinPct}% (ค่ากลาง ${st.total.median} นาที)` });
-    const ranked = st.perClinic.filter((c) => c.done >= MIN && c.within != null).sort((a, b) => a.within - b.within);
-    if (ranked.length >= 2 && ranked[0].within < ranked.at(-1).within) {
-      out.push({ level: ranked[0].within < 60 ? "critical" : "warning", text: `คลินิก**${ranked[0].clinic}**ผ่านเกณฑ์เวลารวมน้อยที่สุด ${ranked[0].within}% ส่วนที่ดีที่สุดคือ${ranked.at(-1).clinic} ${ranked.at(-1).within}%` });
+  // คลินิกที่ทันเกณฑ์ต่ำ (ใส่สาเหตุถ้าแพทย์เริ่มช้า)
+  const clinics = st.perClinic.filter((c) => c.done >= MIN && c.within != null);
+  const usedLate = new Set();
+  if (clinics.length >= 2) {
+    const avg = (st.total.withinPct ?? 0);
+    for (const c of [...clinics].sort((a, b) => a.within - b.within)) {
+      if (c.within >= 60 || c.within > avg - 15) break;
+      const l = late(c);
+      const cause = l > 15 ? `แพทย์เริ่มตรวจ ${toHHMM(c.firstSeen)} ช้ากว่าตาราง ${l} นาที` : `เวลารวมค่ากลาง ${c.medianTotal} นาที`;
+      if (l > 15) usedLate.add(c.clinic);
+      out.push({ level: c.within < 40 ? "critical" : "warning", title: `${c.clinic} เสร็จทันเกณฑ์แค่ ${Math.round(c.within)}%`, detail: cause });
+      if (out.length >= 2) break;
     }
   }
 
-  const peakI = st.hourly.count.indexOf(Math.max(...st.hourly.count));
-  if (st.hourly.count[peakI] >= MIN) {
-    const waitPeakI = st.hourly.doctorWait.reduce((best, w, i) => (w != null && (st.hourly.doctorWait[best] == null || w > st.hourly.doctorWait[best]) ? i : best), 0);
-    const h = (i) => `${st.hourly.labels[i]}–${String(Number(st.hourly.labels[i].slice(0, 2)) + 1).padStart(2, "0")}:00`;
-    let t = `คนไข้มามากที่สุดช่วง **${h(peakI)}** (${st.hourly.count[peakI]} คน)`;
-    if (st.hourly.doctorWait[waitPeakI] != null) {
-      t += waitPeakI === peakI ? ` และคนที่มาช่วงนี้รอพบแพทย์นานที่สุด ค่ากลาง ${st.hourly.doctorWait[waitPeakI]} นาที`
-        : ` แต่คนที่มาช่วง ${h(waitPeakI)} รอพบแพทย์นานที่สุด ค่ากลาง ${st.hourly.doctorWait[waitPeakI]} นาที`;
-    }
-    out.push({ level: "info", text: t });
-  }
-
+  // แพทย์เริ่มตรวจช้า (ที่ยังไม่ได้พูดถึง)
   for (const c of st.perClinic) {
-    const late = c.firstSeen != null ? c.firstSeen - st.settings.docStart : null;
-    if (late != null && late > 15) out.push({ level: "warning", text: `แพทย์คลินิก${c.clinic}เริ่มตรวจคนแรก ${toHHMM(c.firstSeen)} ช้ากว่าตาราง (${toHHMM(st.settings.docStart)}) ${late} นาที` });
+    const l = late(c);
+    if (l > 15 && !usedLate.has(c.clinic)) out.push({ level: "warning", title: `${c.clinic} เริ่มตรวจช้า ${l} นาที`, detail: `คนไข้คนแรกเข้าห้องตรวจ ${toHHMM(c.firstSeen)}` });
   }
 
+  // คนที่มาเช้ามากรอนานที่สุด
+  const waits = st.hourly.doctorWait;
+  const okHour = (i) => waits[i] != null && st.hourly.count[i] >= MIN;
+  const worstHour = waits.reduce((best, w, i) => (okHour(i) && (best < 0 || w > waits[best]) ? i : best), -1);
+  if (worstHour >= 0 && waits[worstHour] >= (st.doctor.median ?? 0) + 20) {
+    const h = Number(st.hourly.labels[worstHour].slice(0, 2));
+    out.push({ level: "info", title: `คนที่มาช่วง ${toHHMM(h * 60)}–${toHHMM((h + 1) * 60)} รอแพทย์นานที่สุด`, detail: `ค่ากลาง ${waits[worstHour]} นาที เทียบกับ ${st.doctor.median} นาทีของทั้งวัน` });
+  }
+
+  // walk-in กับคนไข้นัด
   const [appt, walk] = st.byType;
   if (appt.n >= MIN && walk.n >= MIN && appt.doctor != null && walk.doctor != null && Math.abs(walk.doctor - appt.doctor) >= 10) {
     const [more, less] = walk.doctor > appt.doctor ? [walk, appt] : [appt, walk];
-    out.push({ level: "info", text: `คนไข้${more.type === "นัด" ? "นัด" : " walk-in "}รอพบแพทย์นานกว่า${less.type === "นัด" ? "คนไข้นัด" : " walk-in"} ${more.doctor - less.doctor} นาที (ค่ากลาง ${more.doctor} เทียบ ${less.doctor} นาที)` });
+    const title = more.type === "walk-in" ? "Walk-in รอแพทย์นานกว่าคนไข้นัด" : "คนไข้นัดรอแพทย์นานกว่า walk-in";
+    out.push({ level: "info", title: `${title} ${more.doctor - less.doctor} นาที`, detail: `ค่ากลาง ${more.doctor} กับ ${less.doctor} นาที` });
   }
 
-  if (st.lab.nWith >= MIN && st.lab.nNo >= MIN && st.lab.withLab - st.lab.noLab >= 10) {
-    out.push({ level: "info", text: `คนไข้ที่ส่ง Lab/X-ray ใช้เวลารวมนานกว่าคนที่ไม่ได้ส่ง ${st.lab.withLab - st.lab.noLab} นาที (ค่ากลาง ${st.lab.withLab} เทียบ ${st.lab.noLab} นาที)` });
+  // Lab/X-ray
+  if (st.lab.nWith >= MIN && st.lab.nNo >= MIN && st.lab.withLab - st.lab.noLab >= 15) {
+    out.push({ level: "info", title: `ส่ง Lab/X-ray ใช้เวลารวมเพิ่ม ${st.lab.withLab - st.lab.noLab} นาที`, detail: `ค่ากลาง ${st.lab.withLab} กับ ${st.lab.noLab} นาที` });
   }
 
-  if (st.counts.lwbs) {
+  // กลับก่อนพบแพทย์กระจุกที่คลินิกเดียว
+  if (st.counts.lwbs >= 2 && st.perClinic.length > 1) {
     const top = [...st.perClinic].sort((a, b) => b.lwbs - a.lwbs)[0];
-    out.push({ level: st.lwbsPct >= 3 ? "critical" : "warning", text: `มีคนไข้กลับก่อนพบแพทย์ ${st.counts.lwbs} คน (${st.lwbsPct}%)${st.perClinic.length > 1 ? ` มากที่สุดที่คลินิก${top.clinic} ${top.lwbs} คน` : ""}` });
+    if (top.lwbs >= 2 && top.lwbs / st.counts.lwbs >= 0.5) out.push({ level: "warning", title: `คนไข้ที่กลับก่อนพบแพทย์ส่วนใหญ่มาจาก${top.clinic}`, detail: `${top.lwbs} จาก ${st.counts.lwbs} คน` });
   }
 
-  const over = st.waitingNow.filter((w) => w.limit != null && w.waited > w.limit);
-  if (over.length) {
-    const w = over[0];
-    out.push({ level: "critical", text: `ตอนนี้ (${toHHMM(st.asOf)}) มี **${over.length} คน**ที่รอเกินเกณฑ์ นานที่สุดคือคิว ${w.queue} (${w.clinic}) ${w.stage} มาแล้ว ${w.waited} นาที` });
-  } else if (st.counts.active) {
-    out.push({ level: "good", text: `ตอนนี้ (${toHHMM(st.asOf)}) ยังมีคนไข้ในระบบ ${st.counts.active} คน ไม่มีใครรอเกินเกณฑ์` });
-  }
-  return out;
+  const rank = { critical: 0, warning: 1, info: 2 };
+  return out.sort((a, b) => rank[a.level] - rank[b.level]).slice(0, 5);
+}
+
+/** ขั้นที่เป็นคอขวด: รวมเวลารอของทุกคน (คน×นาที) มากที่สุด */
+export function bottleneck(st) {
+  const waits = st.stage.filter((s) => !STAGES.find((x) => x.key === s.key).service && s.n >= 3);
+  if (!waits.length) return null;
+  return waits.reduce((a, b) => ((b.mean || 0) * b.n > (a.mean || 0) * a.n ? b : a)).key;
 }
