@@ -1,1 +1,66 @@
-<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Little Meadow · ฟาร์มริมทุ่ง</title><link rel="stylesheet" href="/games/little-meadow/style.css"></head><body><header><a href="/#products">❀ LITTLE MEADOW <small>A LITTLE FARM, A LOVELY DAY</small></a><button id="reset">เริ่มฟาร์มใหม่</button></header><main><section class="intro"><div><p class="eyebrow">YOUR SLOW MORNING STARTS HERE</p><h1>ปลูกความสุข<span> ทีละแปลง</span></h1><p>หว่านเมล็ด ดูแลสวนเล็ก ๆ และเฝ้ารอวันที่ผลผลิตงอกงาม</p></div><div class="stats"><div>วันที่<b id="day"></b></div><div>เงินในกระเป๋า<b id="money"></b></div></div></section><div class="layout"><section><div class="farm"><div class="sky"><span class="cloud">☁</span><div class="sun"></div><div class="cloud second">☁</div><div class="hills"></div><div class="barn"><div class="roof"></div><div class="door"></div><div class="window"></div></div><div class="weather" id="weather"></div></div><div class="farm-title"><span>THE MEADOW GARDEN</span><h2>สวนหลังบ้านของคุณ</h2><small id="farm-status"></small></div><div id="plots" class="plots"></div><div class="fence"></div></div><div class="toolbar"><div id="tools" class="tools"></div><button class="primary" id="sleep">☾ จบวัน / นอนพัก</button></div><section class="panel"><div class="title"><h2>บันทึกชาวสวน</h2><small id="save-status">บันทึกอัตโนมัติ</small></div><ol id="log" aria-live="polite"></ol></section></section><aside><section class="panel shop"><p class="eyebrow">SEED & SUPPLY</p><h2>ร้านเมล็ดพันธุ์</h2><p class="muted">ซื้อแล้วเลือกเมล็ด จากนั้นแตะแปลงว่าง</p><div id="seeds"></div><button id="expand" class="wide"></button></section><section class="panel"><div class="title"><h2>ตะกร้าผลผลิต</h2><small>HARVEST</small></div><div id="basket"></div><button id="sell" class="primary wide">ขายผลผลิตทั้งหมด</button></section><section class="panel goal"><p class="eyebrow">A FARMER'S LITTLE DREAM</p><h2>ฟาร์มในฝัน</h2><p id="goal"></p><div class="progress"><i id="goal-bar"></i></div></section><details class="panel"><summary>คู่มือฟาร์มเล็ก ๆ</summary><p>ซื้อเมล็ด แล้วเลือกชนิดที่ต้องการปลูก กดแปลงว่างเพื่อหว่านเมล็ด เลือกบัวรดน้ำและรดแปลงที่ปลูกไว้ให้ครบก่อนจบวัน</p><p>พืชเติบโตหนึ่งขั้นเมื่อจบวันที่ได้รับน้ำ วันที่ฝนตกแปลงจะเปียกให้อัตโนมัติ พืชที่ไม่ได้รดน้ำจะหยุดโตแต่ไม่ตาย</p><p>ใช้มือเก็บเกี่ยวพืชที่โตเต็มที่ ขายผลผลิตเพื่อซื้อเมล็ดและแปลงเพิ่ม บันทึกในเบราว์เซอร์นี้อัตโนมัติ</p></details></aside></div><footer>LITTLE MEADOW <span>ปลูกช้า ๆ ก็มีความสุขได้ · A cozy farming game</span></footer></main><script src="/games/little-meadow/game.js"></script></body></html>
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff8e5">
+  <title>Little Meadow · ฟาร์มริมทุ่ง</title>
+  <link rel="stylesheet" href="./style.css?v=orchard">
+  <link rel="preload" href="./meadow.webp" as="image">
+  <script src="./game.js?v=orchard" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><a href="/#products">กลับหน้าผลงาน</a><h1>Little Meadow</h1></div>
+    <div class="stats"><span>วันที่ <b id="day"></b></span><span><i class="sprite coin"></i><b id="money"></b> เหรียญ</span></div>
+  </header>
+  <div class="layout">
+    <section class="farm" aria-label="ฟาร์มริมทุ่ง">
+      <div class="field" id="field">
+        <div class="weather" id="weather"></div>
+        <div class="rain" aria-hidden="true"></div>
+        <div id="plots" class="plots" aria-label="แปลงผัก"></div>
+        <div id="farmer" aria-hidden="true"><i></i></div>
+        <i class="sprite chicken" aria-hidden="true"></i>
+        <output id="reward"></output>
+      </div>
+      <div class="toolbox">
+        <div class="guide"><span id="hint" role="status"></span><small id="count"></small></div>
+        <div id="tools" class="tools" aria-label="เลือกเมล็ดหรือเครื่องมือ"></div>
+        <div class="bottom"><div><b id="farm-status"></b><small id="forecast"></small></div><button class="primary" id="sleep">จบวัน</button></div>
+      </div>
+    </section>
+    <aside>
+      <section class="panel order">
+        <div class="row"><h2 id="customer">ใบสั่งผัก</h2><small id="order-count"></small></div>
+        <div id="request"></div>
+        <button class="primary" id="deliver"></button>
+      </section>
+      <section class="panel">
+        <h2>ร้านเมล็ดพันธุ์</h2>
+        <div id="seeds"></div>
+        <button class="wide" id="expand"></button>
+      </section>
+      <section class="panel">
+        <div class="row"><h2>ตะกร้าผัก</h2><small id="basket-count"></small></div>
+        <div id="basket"></div>
+        <button id="sell" class="wide"></button>
+        <button class="wide" id="surplus" hidden></button>
+      </section>
+    </aside>
+    <section class="journal">
+      <div class="row"><h2>สมุดประจำฟาร์ม</h2><small id="save-status"></small></div>
+      <p id="goal"></p><div class="progress"><i id="goal-bar"></i></div>
+      <details><summary>ดูบันทึกล่าสุด</summary><ol id="log"></ol></details>
+      <details><summary>วิธีเล่น</summary>
+        <p>เลือกเมล็ดแล้วแตะหรือลากผ่านแปลงว่าง เปลี่ยนเป็นบัวรดน้ำแล้วลากผ่านแปลงที่ปลูกไว้ วันฝนตกไม่ต้องรดเอง</p>
+        <p>จบวันเพื่อให้ผักโต ผักที่ขาดน้ำจะหยุดโตแต่ไม่ตาย พอขึ้นคำว่า “เก็บได้” ให้เลือกตะกร้าแล้วแตะแปลง</p>
+        <p>ส่งผักตามใบสั่งเพื่อรับราคาพิเศษและเมล็ดฟรี วันถัดไปจะมีใบสั่งใหม่ หรือขายผักจากตะกร้าได้ทุกเมื่อ</p>
+      </details>
+      <button id="reset">เริ่มฟาร์มใหม่</button>
+    </section>
+  </div>
+</main>
+</body>
+</html>
