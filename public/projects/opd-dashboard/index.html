@@ -118,6 +118,20 @@
       </div>
     </section>
 
+    <section class="card" id="apptCard">
+      <div class="card-head">
+        <h2>คนไข้นัด</h2>
+        <p class="hint" id="apptHint"></p>
+      </div>
+      <p class="hint" id="apptEmpty" hidden>ยังไม่มีคนไข้นัดที่ใส่เวลานัดไว้ ใส่ "เวลานัด" ตอนเพิ่มคนไข้นัด หรือเลือกผลลัพธ์ "ไม่มาตามนัด" สำหรับคนที่ไม่มา</p>
+      <div id="apptBody">
+        <div class="wi-tiles" id="apptTiles"></div>
+        <ul class="notes appt-notes" id="apptNotes"></ul>
+        <div class="table-wrap" id="apptTable"></div>
+        <div class="grid appt-charts" id="apptCharts"></div>
+      </div>
+    </section>
+
     <h2 class="section-title">ช่วงเวลา</h2>
     <section class="grid" id="chartsTime"></section>
 
@@ -148,6 +162,7 @@
       <label>คลินิก <select name="clinic"></select></label>
       <label>ประเภท <select name="type"></select></label>
       <label>สิทธิ์การรักษา <select name="right"></select></label>
+      <label>เวลานัด (เฉพาะคนไข้นัด) <input type="time" name="appt"></label>
     </div>
     <p class="hint">เวลาแต่ละจุด (เว้นว่างถ้ายังไปไม่ถึง)</p>
     <div class="form-grid times">
@@ -161,6 +176,7 @@
       <label>รับยาเสร็จ <input type="time" name="drug"></label>
     </div>
     <label class="wide">ผลลัพธ์ <select name="outcome"></select></label>
+    <p class="hint">คนไข้นัดที่ไม่มา: เลือก "ไม่มาตามนัด" ใส่แค่เวลานัด เว้นเวลาอื่นว่าง (ไม่นับในสถิติคิว)</p>
     <p class="form-error" id="visitError" role="alert"></p>
     <div class="row end">
       <button type="button" class="btn ghost" data-close>ยกเลิก</button>

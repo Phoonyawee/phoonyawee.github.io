@@ -274,3 +274,8 @@ footer.foot { text-align: center; color: var(--text-secondary); font-size: 12px;
 .wi-tile .ico { width: 16px; height: 16px; font-size: 10px; }
 .wi-summary { font-size: 14px; }
 @media (max-width: 860px) { .wi-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wi-quick { margin-left: 0; } }
+
+/* ---------- คนไข้นัด ---------- */
+#apptCard .wi-tiles { margin-bottom: 6px; }
+.appt-notes { margin: 4px 0 10px; }
+.appt-charts { margin-top: 16px; }

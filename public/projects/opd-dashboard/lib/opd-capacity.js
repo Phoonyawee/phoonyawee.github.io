@@ -5,14 +5,15 @@
 // คนไข้ "พร้อมพบแพทย์" เมื่อคัดกรองเสร็จ แบบจำลองเรียกตามลำดับที่พร้อม (มาก่อนได้ก่อน)
 // ค่าเดิมทุกตัวอ่านจากข้อมูลจริง: จำนวนแพทย์ = จำนวนห้องที่ตรวจพร้อมกันมากที่สุด, เริ่มตรวจ = คนแรกเข้าห้องตรวจ,
 // เวลาตรวจ = ค่ากลางของ (ตรวจเสร็จ - เข้าห้องตรวจ) แล้วเปลี่ยนค่าใดค่าหนึ่งเพื่อดูว่าเวลารอเปลี่ยนเท่าไร
-import { median, p90, toHHMM } from "./opd-stats.js";
+import { median, p90, toHHMM, attended } from "./opd-stats.js";
 
 export const MAX_DOCTORS = 12;
 const FALLBACK = { doctors: 2, svc: 10 };
 const round1 = (x) => Math.round(x * 10) / 10;
 
 /** ข้อมูลตั้งต้นของคลินิกหนึ่ง: คนไข้ที่ต้องพบแพทย์ และค่าที่อ่านได้จากข้อมูลจริง */
-export function clinicBaseline(visits, settings, clinic) {
+export function clinicBaseline(allVisits, settings, clinic) {
+  const visits = attended(allVisits);
   const asOf = settings.asOf;
   const screenWait = median(visits.map((v) => (v.screen != null ? v.screen - v.arrive : null))) ?? 5;
   const vs = visits.filter((v) => v.clinic === clinic);
@@ -142,7 +143,7 @@ export function peakHour(w) {
 /** ภาพรวมทุกคลินิก: ค่าเดิม, ถ้าเริ่มตรงเวลา, และแพทย์ที่ต้องมี */
 export function capacityOverview(visits, settings, clinics) {
   const limit = settings.limits.doctor;
-  return clinics.filter((c) => visits.some((v) => v.clinic === c)).map((clinic) => {
+  return clinics.filter((c) => attended(visits).some((v) => v.clinic === c)).map((clinic) => {
     const base = clinicBaseline(visits, settings, clinic);
     const now = whatIf(base, {}, limit);
     const late = base.start - settings.docStart;

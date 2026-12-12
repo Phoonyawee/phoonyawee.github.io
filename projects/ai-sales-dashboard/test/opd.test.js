@@ -22,7 +22,7 @@ test("ai-mode.js สองชุดต้องเหมือนกัน", () 
 
 test("ข้อมูลจากเบราว์เซอร์: รับเฉพาะช่องที่รู้จัก ทิ้งแถวที่ผิด", () => {
   assert.equal(data.visits.length, visits.length);
-  assert.deepEqual(Object.keys(data.visits[0]).sort(), ["arrive", "clinic", "docIn", "docOut", "drug", "lab", "labDone", "outcome", "pay", "queue", "right", "screen", "type"]);
+  assert.deepEqual(Object.keys(data.visits[0]).sort(), ["appt", "arrive", "clinic", "docIn", "docOut", "drug", "lab", "labDone", "outcome", "pay", "queue", "right", "screen", "type"]);
   const bad = parseOpdPayload({
     visits: [
       { queue: "A1", clinic: "อายุรกรรม", arrive: 500, name: "ชื่อจริง", hn: "123" },
@@ -43,7 +43,7 @@ test("tools: ตัวเลขตรงกับหน้า dashboard", async 
   const { mcp, close } = await connectOpd(data);
   try {
     const names = (await mcp.listTools()).tools.map((t) => t.name);
-    assert.deepEqual(names, ["get_overview", "compare_groups", "list_patients", "doctor_capacity"]);
+    assert.deepEqual(names, ["get_overview", "compare_groups", "list_patients", "doctor_capacity", "appointments"]);
 
     const st = computeStats(visits, settings);
     const o = await call(mcp, "get_overview", {});
@@ -86,7 +86,7 @@ test("วงจรถาม AI ของ OPD: overview -> กราฟ -> คำ
   assert.equal(out.answer, "ศัลยกรรมรอพบแพทย์นานที่สุด");
   assert.equal(out.charts[0].type, "stacked_hbar");
   assert.equal(out.charts[0].series.length, 3);
-  assert.deepEqual(requests[0].tools.map((t) => t.name), ["get_overview", "compare_groups", "list_patients", "doctor_capacity", "render_chart"]);
+  assert.deepEqual(requests[0].tools.map((t) => t.name), ["get_overview", "compare_groups", "list_patients", "doctor_capacity", "appointments", "render_chart"]);
   assert.ok(!JSON.stringify(requests[0]).includes(`"${visits[0].queue}"`), "Claude ไม่ได้เห็นตารางคนไข้ตรงๆ ตั้งแต่แรก");
 });
 

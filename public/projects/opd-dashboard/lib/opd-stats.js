@@ -4,8 +4,11 @@
 export const CLINICS = ["อายุรกรรม", "ศัลยกรรม", "กุมารเวชกรรม", "สูติ-นรีเวช", "ออร์โธปิดิกส์", "จักษุ"];
 export const VISIT_TYPES = ["นัด", "walk-in"];
 export const RIGHTS = ["บัตรทอง", "ประกันสังคม", "ข้าราชการ", "ชำระเอง/ประกัน"];
-export const OUTCOMES = ["", "กลับบ้าน", "Admit", "Refer", "กลับก่อนพบแพทย์"]; // "" = ยังรับบริการอยู่
+export const OUTCOMES = ["", "กลับบ้าน", "Admit", "Refer", "กลับก่อนพบแพทย์", "ไม่มาตามนัด"]; // "" = ยังรับบริการอยู่
 export const LWBS = "กลับก่อนพบแพทย์";
+export const NOSHOW = "ไม่มาตามนัด"; // คนไข้นัดที่ไม่มา: มีแค่เวลานัด ไม่มีเวลาอื่น และไม่นับในสถิติคิว
+/** คนไข้ที่มาจริง (ไม่รวมคนที่ไม่มาตามนัด) */
+export const attended = (visits) => visits.filter((v) => v.outcome !== NOSHOW);
 
 // ช่องเวลาตามลำดับที่คนไข้ผ่าน
 export const TIME_FIELDS = [
@@ -49,6 +52,12 @@ const fromTime = (v, s) => firstOf(v, s.from.filter((k) => k !== "labDone" || v.
 export function validateVisit(v) {
   if (!v.queue) return "กรุณาใส่เลขคิว";
   if (!v.clinic) return "กรุณาเลือกคลินิก";
+  if (v.appt != null && v.type !== "นัด") return "ใส่เวลานัดได้เฉพาะคนไข้นัด";
+  if (v.outcome === NOSHOW) {
+    if (v.type !== "นัด" || v.appt == null) return "\"ไม่มาตามนัด\" ต้องเป็นคนไข้นัดและมีเวลานัด";
+    if (TIME_FIELDS.some(([k]) => v[k] != null)) return "คนที่ไม่มาตามนัดต้องไม่มีเวลาอื่น (ลบเวลามาถึงและเวลาอื่นออก)";
+    return null;
+  }
   if (v.arrive == null) return "กรุณาใส่เวลามาถึง";
   let prev = null, prevLabel = "";
   for (const [k, label] of TIME_FIELDS) {
@@ -119,7 +128,7 @@ const hourLabel = (h) => `${String(h).padStart(2, "0")}:00`;
 /** สถิติทั้งหมดที่ dashboard ใช้ */
 export function computeStats(rawVisits, settings, filters = {}) {
   const asOf = settings.asOf;
-  const all = rawVisits.map((v) => analyzeVisit(v, asOf));
+  const all = attended(rawVisits).map((v) => analyzeVisit(v, asOf));
   const visits = all.filter((v) =>
     (!filters.clinic || v.clinic === filters.clinic) &&
     (!filters.type || v.type === filters.type) &&

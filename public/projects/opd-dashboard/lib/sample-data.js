@@ -1,6 +1,6 @@
 // สร้างข้อมูลตัวอย่าง (จำลอง) หนึ่งวันของ OPD ด้วยการจำลองคิวจริง:
 // แต่ละขั้นมีจำนวนเจ้าหน้าที่/แพทย์จำกัด คนไข้ต้องรอจนมีคนว่าง เวลารอจึงเกิดจากคิวเอง ไม่ได้สุ่มตรงๆ
-import { CLINICS, RIGHTS, LWBS } from "./opd-stats.js";
+import { CLINICS, RIGHTS, LWBS, NOSHOW } from "./opd-stats.js";
 
 function mulberry32(seed) {
   return () => {
@@ -13,13 +13,14 @@ function mulberry32(seed) {
 
 const H = (h, m = 0) => h * 60 + m;
 // คลินิก: สัดส่วนคนไข้, จำนวนแพทย์, เวลาเริ่มตรวจจริง, เวลาตรวจต่อคน (นาที)
+// noShow = สัดส่วนคนไข้นัดที่ไม่มา (งานวิจัยในต่างประเทศพบราว 5-30% แล้วแต่คลินิก)
 const CLINIC_SETUP = {
-  "อายุรกรรม": { weight: 30, doctors: 4, start: H(8, 35), svc: [8, 14], prefix: "M" },
-  "ศัลยกรรม": { weight: 15, doctors: 2, start: H(9, 20), svc: [7, 11], prefix: "S" }, // แพทย์ติดราวด์วอร์ด/ห้องผ่าตัด
-  "กุมารเวชกรรม": { weight: 15, doctors: 2, start: H(8, 30), svc: [7, 11], prefix: "P" },
-  "สูติ-นรีเวช": { weight: 14, doctors: 2, start: H(8, 50), svc: [8, 13], prefix: "G" },
-  "ออร์โธปิดิกส์": { weight: 14, doctors: 2, start: H(8, 30), svc: [6, 10], prefix: "O" },
-  "จักษุ": { weight: 12, doctors: 2, start: H(8, 30), svc: [5, 9], prefix: "E" },
+  "อายุรกรรม": { weight: 30, doctors: 4, start: H(8, 35), svc: [8, 14], prefix: "M", noShow: 0.1 },
+  "ศัลยกรรม": { weight: 15, doctors: 2, start: H(9, 20), svc: [7, 11], prefix: "S", noShow: 0.12 }, // แพทย์ติดราวด์วอร์ด/ห้องผ่าตัด
+  "กุมารเวชกรรม": { weight: 15, doctors: 2, start: H(8, 30), svc: [7, 11], prefix: "P", noShow: 0.24 }, // พ่อแม่ต้องลางาน/เด็กหายแล้ว
+  "สูติ-นรีเวช": { weight: 14, doctors: 2, start: H(8, 50), svc: [8, 13], prefix: "G", noShow: 0.08 },
+  "ออร์โธปิดิกส์": { weight: 14, doctors: 2, start: H(8, 30), svc: [6, 10], prefix: "O", noShow: 0.15 },
+  "จักษุ": { weight: 12, doctors: 2, start: H(8, 30), svc: [5, 9], prefix: "E", noShow: 0.05 },
 };
 // น้ำหนักคนไข้มาถึงทุกครึ่งชั่วโมง ตั้งแต่ 06:30 (คนไข้มาเช้าเพื่อจองคิว)
 const ARRIVAL_SLOTS = [[H(6, 30), 5], [H(7), 11], [H(7, 30), 16], [H(8), 17], [H(8, 30), 14], [H(9), 11], [H(9, 30), 8], [H(10), 7], [H(10, 30), 5], [H(11), 4], [H(11, 30), 3], [H(12), 2], [H(12, 30), 3], [H(13), 3]];
@@ -107,13 +108,13 @@ export function generateSample({ seed = 2569, asOf = SAMPLE_AS_OF } = {}) {
 
   // 5) ตัดที่เวลา asOf: อะไรที่ยังไม่เกิดให้เป็นค่าว่าง
   const seq = {};
-  return people.map((p) => {
+  const out = people.map((p) => {
     const cfg = CLINIC_SETUP[p.clinic];
     seq[p.clinic] = (seq[p.clinic] || 0) + 1;
     const cut = (t) => (t != null && t <= asOf ? t : null);
     const v = {
       queue: `${cfg.prefix}${String(seq[p.clinic]).padStart(3, "0")}`,
-      clinic: p.clinic, type: p.type, right: p.right, lab: p.lab,
+      clinic: p.clinic, type: p.type, right: p.right, lab: p.lab, appt: p.appt,
       arrive: p.arrive, screen: cut(p.screen), docIn: cut(p.docIn), docOut: cut(p.docOut),
       labDone: p.lab ? cut(p.labDone) : null, pay: cut(p.pay), drug: cut(p.drug),
       outcome: "", sample: true,
@@ -129,4 +130,28 @@ export function generateSample({ seed = 2569, asOf = SAMPLE_AS_OF } = {}) {
     else if (p.outcome === "กลับบ้าน" && (p.drugs ? v.drug != null : v.pay != null)) v.outcome = "กลับบ้าน";
     return v;
   });
+
+  // 6) คนไข้นัดที่ไม่มา: สุ่มแยกด้วย seed อีกตัว จึงไม่กระทบคิวของคนที่มาจริง
+  //    รู้ว่าไม่มาเมื่อเลยเวลานัดไปแล้วอย่างน้อย 30 นาที ช่วงสายไม่มาบ่อยกว่าช่วงเช้า
+  const r2 = mulberry32(seed + 1);
+  const rights = [[RIGHTS[0], 48], [RIGHTS[1], 24], [RIGHTS[2], 18], [RIGHTS[3], 10]];
+  for (const c of CLINICS) {
+    const cfg = CLINIC_SETUP[c];
+    const came = people.filter((p) => p.clinic === c && p.appt != null && p.appt <= asOf - 30).length;
+    const n = Math.round((came * cfg.noShow) / (1 - cfg.noShow));
+    for (let i = 0; i < n; i++) {
+      const slots = [];
+      for (let t = H(8, 30); t <= asOf - 30; t += 15) slots.push([t, t >= H(10) ? 1.6 : 1]);
+      let r = r2() * slots.reduce((a, [, w]) => a + w, 0), appt = slots[0][0];
+      for (const [t, w] of slots) if ((r -= w) < 0) { appt = t; break; }
+      let x = r2() * 100, right = rights[0][0];
+      for (const [k, w] of rights) if ((x -= w) < 0) { right = k; break; }
+      out.push({
+        queue: `${cfg.prefix}N${String(i + 1).padStart(2, "0")}`, clinic: c, type: "นัด", right, lab: false, appt,
+        arrive: null, screen: null, docIn: null, docOut: null, labDone: null, pay: null, drug: null,
+        outcome: NOSHOW, sample: true,
+      });
+    }
+  }
+  return out;
 }

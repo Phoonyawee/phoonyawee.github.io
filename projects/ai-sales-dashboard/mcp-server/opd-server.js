@@ -5,12 +5,13 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
-  CLINICS, VISIT_TYPES, RIGHTS, OUTCOMES, LWBS, STAGES, TIME_FIELDS, DEFAULT_SETTINGS,
+  CLINICS, VISIT_TYPES, RIGHTS, OUTCOMES, LWBS, NOSHOW, STAGES, TIME_FIELDS, DEFAULT_SETTINGS, attended,
   analyzeVisit, computeStats, insights, bottleneck, validateVisit, median, mean, p90, toHHMM,
 } from "../../../public/projects/opd-dashboard/lib/opd-stats.js";
 import {
   capacityOverview, clinicBaseline, whatIf, describeWhatIf, peakHour, doctorsNeeded, MAX_DOCTORS,
 } from "../../../public/projects/opd-dashboard/lib/opd-capacity.js";
+import { appointmentStats, appointmentInsights, ON_TIME } from "../../../public/projects/opd-dashboard/lib/opd-appointments.js";
 
 export const MAX_VISITS = 2000;
 const TIME_KEYS = TIME_FIELDS.map(([k]) => k);
@@ -37,6 +38,7 @@ export function sanitizeVisits(raw) {
       outcome: OUTCOMES.includes(r.outcome) ? r.outcome : "",
     };
     for (const k of TIME_KEYS) v[k] = minute(r[k]);
+    v.appt = v.type === "นัด" ? minute(r.appt) : null;
     if (!v.lab) v.labDone = null;
     if (!v.clinic || seen.has(v.queue) || validateVisit(v)) continue; // แถวที่ไม่ถูกต้องข้ามไป (หน้าเว็บตรวจแล้วชั้นหนึ่ง)
     seen.add(v.queue);
@@ -91,7 +93,7 @@ const GROUPS = {
       return out;
     },
   },
-  outcome: { label: "ผลลัพธ์", key: (v) => v.outcome || "ยังรับบริการอยู่", order: () => ["ยังรับบริการอยู่", ...OUTCOMES.filter(Boolean)] },
+  outcome: { label: "ผลลัพธ์", key: (v) => v.outcome || "ยังรับบริการอยู่", order: () => ["ยังรับบริการอยู่", ...OUTCOMES.filter((o) => o && o !== NOSHOW)] },
 };
 
 const applyFilters = (vs, f = {}) => vs.filter((v) =>
@@ -120,7 +122,7 @@ const tool = (fn) => async (args) => { try { return reply(fn(args)); } catch (e)
  */
 export function createOpdServer({ visits, settings }) {
   const asOf = settings.asOf;
-  const analyzed = visits.map((v) => analyzeVisit(v, asOf));
+  const analyzed = attended(visits).map((v) => analyzeVisit(v, asOf)); // คนไม่มาตามนัดดูได้จาก tool appointments
   const server = new McpServer({ name: "opd-mcp-server", version: "1.0.0" });
 
   server.registerTool(
@@ -306,6 +308,40 @@ export function createOpdServer({ visits, settings }) {
         wait_by_hour: { labels: w.hourly.labels, before: w.hourly.waitBefore, after: changed ? w.hourly.waitAfter : null },
         metric_label: "จำนวน (คน/ชั่วโมง)",
         note: "series ค่าเดิม/ลองปรับ = จำนวนที่แพทย์รับได้ต่อชั่วโมง ตัวเลขเป็นค่าประมาณจากแบบจำลอง",
+      };
+    })
+  );
+
+  server.registerTool(
+    "appointments",
+    {
+      title: "Appointments: no-show and arrival vs appointment time",
+      description:
+        "คนไข้นัด (เฉพาะนัดที่ถึงเวลาแล้ว ณ as_of): ไม่มาตามนัดกี่คน/กี่ % แยกคลินิกและช่วงเวลานัด, " +
+        "มาก่อนเวลานัดกี่นาที (การกระจาย), ได้พบแพทย์ภายใน " + ON_TIME + " นาทีหลังเวลานัดกี่ %, " +
+        "เวลาแพทย์ที่ว่างจากคนไม่มา และจุดที่ควรดู คืน labels/series ตามชั่วโมงนัด (มา/ไม่มา) ใช้เป็น source ของกราฟ stacked_bar ได้",
+      inputSchema: { filters: z.object({ clinic: z.enum(CLINICS).optional(), right: z.enum(RIGHTS).optional() }).optional() },
+    },
+    tool(({ filters = {} }) => {
+      const a = appointmentStats(visits, settings, filters);
+      if (!a.booked) throw new Error("ไม่มีคนไข้นัดที่ถึงเวลานัดแล้วในข้อมูลชุดนี้ (ต้องมีเวลานัดในข้อมูล)");
+      return {
+        as_of: toHHMM(asOf),
+        booked_due: a.booked, came: a.came, no_show: a.noShow, no_show_pct: a.noShowPct, not_due_yet: a.notDueYet,
+        arrived_before_appointment_median_minutes: a.earlyMedian,
+        arrived_over_1h_early: { patients: a.veryEarly, pct: a.veryEarlyPct, doctor_wait_median: a.veryEarlyWait, others_doctor_wait_median: a.othersWait },
+        seen_within_minutes_of_appointment: { minutes: ON_TIME, pct: a.onTimePct, of_patients: a.judged, delay_median: a.delayMedian },
+        doctor_minutes_freed_by_no_show: a.freedMinutes,
+        clinics: a.byClinic.map((c) => ({
+          clinic: c.clinic, booked: c.booked, no_show: c.noShow, no_show_pct: c.noShowPct,
+          early_median: c.earlyMedian, seen_delay_median: c.delayMedian, seen_on_time_pct: c.onTimePct, freed_minutes: c.freedMinutes,
+        })),
+        arrival_vs_appointment: a.arrival,
+        insights: appointmentInsights(a),
+        labels: a.bySlot.labels,
+        series: [{ name: "มาตามนัด", values: a.bySlot.came }, { name: "ไม่มาตามนัด", values: a.bySlot.noShow }],
+        metric_label: "จำนวน (คน)",
+        note: "labels = ชั่วโมงของเวลานัด, delay ติดลบ = ได้พบแพทย์ก่อนเวลานัด",
       };
     })
   );

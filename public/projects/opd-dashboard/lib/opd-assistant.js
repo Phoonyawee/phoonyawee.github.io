@@ -2,6 +2,7 @@
 // ตอบได้เฉพาะคำถามแบบตัวอย่าง คำถามอิสระให้ใช้โหมด AI จริง
 import { CLINICS, STAGES, computeStats, insights, bottleneck, toHHMM } from "./opd-stats.js";
 import { capacityOverview, clinicBaseline, whatIf, describeWhatIf, MAX_DOCTORS } from "./opd-capacity.js";
+import { appointmentStats, appointmentInsights, ON_TIME } from "./opd-appointments.js";
 
 export const OPD_EXAMPLES = [
   "ตอนนี้ติดคอขวดที่จุดไหน",
@@ -11,6 +12,7 @@ export const OPD_EXAMPLES = [
   "ใครรอนานที่สุดตอนนี้",
   "แพทย์พอไหม ควรเพิ่มที่คลินิกไหน",
   "ถ้าศัลยกรรมเริ่มตรวจตรงเวลา จะรอน้อยลงเท่าไร",
+  "คนไข้ไม่มาตามนัดกี่คน คลินิกไหนมากสุด",
 ];
 
 const MIN = "เวลา (นาที)", PPL = "จำนวน (คน)";
@@ -18,7 +20,12 @@ const norm = (s) => s.toLowerCase().replace(/\s+/g, "");
 const nf = (v) => (v == null ? "–" : Number(v).toLocaleString("th-TH"));
 const stageOf = (key) => STAGES.find((s) => s.key === key);
 
+const CLINIC_ALIASES = {
+  "อายุรกรรม": /อายุรก|อายุรแพทย์|med(?:icine)?\b/, "ศัลยกรรม": /ศัลย|surg/, "กุมารเวชกรรม": /กุมาร|เด็ก|ped/,
+  "สูติ-นรีเวช": /สูติ|นรีเวช|ฝากครรภ์|ob-?gyn/, "ออร์โธปิดิกส์": /ออร์โธ|กระดูก|ortho/, "จักษุ": /จักษุ|คลินิกตา|ตรวจตา|eye/,
+};
 const INTENTS = [
+  ["appointment", /ไม่มา(?:ตาม)?นัด|ผิดนัด|no-?show|มาก่อน(?:เวลา)?นัด|มาสาย|เวลานัด|ตรงนัด|ตามนัด|ก่อนนัด/],
   ["capacity", /(แพทย์|หมอ)(ไม่)?พอ|เพิ่ม(แพทย์|หมอ)|กำลังแพทย์|(แพทย์|หมอ)กี่คน|กี่คน.*(แพทย์|หมอ)|ตรงเวลา|what-?if|ถ้า.*(เริ่ม|เพิ่ม|ตรวจเร็ว)/],
   ["bottleneck", /คอขวด|ติดตรงไหน|ติดที่|จุดไหน(?:ช้า|นาน)|ขั้นไหน|จุดไหน/],
   ["waiting", /ใคร|คิวไหน|คนไหน|รอนานที่สุดตอนนี้|ค้าง/],
@@ -33,7 +40,7 @@ const INTENTS = [
 export function answerOpd(question, visits, settings) {
   if (!visits.length) return { answer: "ยังไม่มีข้อมูลคนไข้ กด \"เปิดตัวอย่าง\" หรือเพิ่มคนไข้ก่อน", charts: [], steps: [] };
   const q = norm(question);
-  const clinic = CLINICS.find((c) => q.includes(norm(c)) || (c === "สูติ-นรีเวช" && /สูติ|นรีเวช/.test(q)) || (c === "ออร์โธปิดิกส์" && /ออร์โธ|กระดูก/.test(q)));
+  const clinic = CLINICS.find((c) => q.includes(norm(c)) || CLINIC_ALIASES[c]?.test(q));
   const intent = INTENTS.find(([, re]) => re.test(q))?.[0];
   const st = computeStats(visits, settings, clinic ? { clinic } : {});
   const steps = [{ tool: "get_overview", input: clinic ? { filters: { clinic } } : {} }];
@@ -41,6 +48,7 @@ export function answerOpd(question, visits, settings) {
 
   switch (intent) {
     case "capacity": return answerCapacity(visits, settings, clinic, steps);
+    case "appointment": return answerAppointments(visits, settings, clinic);
     case "bottleneck": {
       const hot = bottleneck(st);
       const s = st.stage.find((x) => x.key === hot);
@@ -193,4 +201,28 @@ function answerCapacity(visits, settings, clinic, steps) {
     charts: [capChart(best, `${clinic}: คนไข้พร้อมพบแพทย์ กับที่แพทย์รับได้`)],
     steps,
   };
+}
+
+// คนไข้นัด: ไม่มาตามนัด มาก่อนนัด และได้พบแพทย์ตรงนัดไหม
+function answerAppointments(visits, settings, clinic) {
+  const a = appointmentStats(visits, settings, clinic ? { clinic } : {});
+  const steps = [{ tool: "appointments", input: clinic ? { filters: { clinic } } : {} }];
+  const where = clinic ? `${clinic}: ` : "";
+  if (!a.booked) return { answer: `${where}ยังไม่มีคนไข้นัดที่ใส่เวลานัดไว้ ใส่ "เวลานัด" ตอนเพิ่มคนไข้นัด หรือเลือกผลลัพธ์ "ไม่มาตามนัด"`, charts: [], steps };
+  const top = [...a.byClinic].filter((c) => c.booked >= 3).sort((x, y) => y.noShowPct - x.noShowPct)[0];
+  const lines = [
+    `${where}นัดที่ถึงเวลาแล้ว ณ ${toHHMM(settings.asOf)} น. ${nf(a.booked)} คน **ไม่มาตามนัด ${nf(a.noShow)} คน (${a.noShowPct}%)**` +
+      (!clinic && top ? ` มากที่สุดที่${top.clinic} ${top.noShow} จาก ${top.booked} นัด (${top.noShowPct}%)` : ""),
+    `คนที่มา มาก่อนเวลานัดค่ากลาง ${nf(a.earlyMedian)} นาที` + (a.veryEarly ? ` มาก่อนเกิน 1 ชั่วโมง ${a.veryEarly} คน` : ""),
+    a.onTimePct != null ? `ได้พบแพทย์ภายใน ${ON_TIME} นาทีหลังเวลานัด ${a.onTimePct}% (ค่ากลางช้ากว่านัด ${a.delayMedian} นาที)` : "",
+    a.freedMinutes ? `คนไม่มาทำให้แพทย์มีเวลาว่างราว ${nf(a.freedMinutes)} นาที รับ walk-in หรือเลื่อนคิวนัดขึ้นมาได้` : "",
+  ].filter(Boolean);
+  const notes = appointmentInsights(a).filter((n) => !/ไม่มาตามนัด|เวลาว่าง/.test(n.title)).slice(0, 1);
+  if (notes.length) lines.push(`จุดที่ควรดู: ${notes[0].title} (${notes[0].detail})`);
+  const chart = clinic
+    ? { type: "stacked_bar", title: `${clinic}: มา/ไม่มาตามนัด ตามเวลานัด`, labels: a.bySlot.labels, metric_label: PPL,
+      series: [{ name: "มาตามนัด", values: a.bySlot.came }, { name: "ไม่มาตามนัด", values: a.bySlot.noShow }] }
+    : { type: "horizontal_bar", title: "ไม่มาตามนัด แยกตามคลินิก", labels: a.byClinic.map((c) => c.clinic), metric_label: "สัดส่วน (%)",
+      series: [{ name: "ไม่มาตามนัด (%)", values: a.byClinic.map((c) => c.noShowPct) }] };
+  return { answer: lines.join("\n"), charts: [chart], steps };
 }

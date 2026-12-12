@@ -8,6 +8,7 @@ import { chartCard, destroyIn, registerEntities } from "./charts.js";
 import { answerOpd, OPD_EXAMPLES } from "./lib/opd-assistant.js";
 import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
 import { capacityOverview, clinicBaseline, whatIf, describeWhatIf, MAX_DOCTORS } from "./lib/opd-capacity.js";
+import { appointmentStats, appointmentInsights, ON_TIME } from "./lib/opd-appointments.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -22,6 +23,7 @@ registerEntities(CLINICS);
 registerEntities(VISIT_TYPES);
 registerEntities(RIGHTS);
 registerEntities(["คนไข้พร้อมพบแพทย์", "ค่าเดิม", "ลองปรับ"]);
+registerEntities(["มาตามนัด", "ไม่มาตามนัด"]);
 
 const state = {
   visits: [],
@@ -71,9 +73,10 @@ function render() {
   $("asOfLabel").textContent = toHHMM(state.settings.asOf);
   $("sampleBadge").hidden = !state.visits.some((v) => v.sample);
   renderRecords();
-  for (const box of [$("chartsTime"), $("chartsMore"), $("wiCharts")]) { destroyIn(box); box.innerHTML = ""; }
+  for (const box of [$("chartsTime"), $("chartsMore"), $("wiCharts"), $("apptCharts")]) { destroyIn(box); box.innerHTML = ""; }
   if (!has) return;
   renderCapacity();
+  renderAppointments();
 
   const st = computeStats(state.visits, state.settings, state.filters);
   const L = state.settings.limits;
@@ -287,12 +290,55 @@ document.querySelector(".wi-quick").addEventListener("click", (e) => {
   updateWhatIf();
 });
 
+// ---------- คนไข้นัด ----------
+function renderAppointments() {
+  const a = appointmentStats(state.visits, state.settings, { clinic: state.filters.clinic, right: state.filters.right });
+  $("apptEmpty").hidden = a.booked > 0;
+  $("apptBody").hidden = !a.booked;
+  $("apptHint").textContent = a.booked ? `นัดที่ถึงเวลาแล้ว ณ ${toHHMM(state.settings.asOf)} น. ${nf(a.booked)} คน${a.notDueYet ? ` · ยังไม่ถึงเวลานัดอีก ${nf(a.notDueYet)} คน` : ""}` : "";
+  if (!a.booked) return;
+
+  const tile = (label, value, unit, foot) => `<div class="wi-tile"><div class="label">${label}</div><div class="value">${value}${unit ? `<small>${unit}</small>` : ""}</div><div class="was">${foot}</div></div>`;
+  const nsLvl = a.noShowPct >= 20 ? "critical" : a.noShowPct >= 10 ? "warning" : null;
+  const otLvl = a.onTimePct == null ? null : a.onTimePct < 40 ? "critical" : a.onTimePct < 60 ? "warning" : "good";
+  $("apptTiles").innerHTML = [
+    tile("ไม่มาตามนัด", nf(a.noShow), "คน", `${nsLvl ? icon(nsLvl) : ""}${nf(a.noShowPct, 1)}% ของ ${nf(a.booked)} นัด`),
+    tile("มาก่อนเวลานัด (ค่ากลาง)", nf(a.earlyMedian), "นาที", `มาก่อนเกิน 1 ชั่วโมง ${nf(a.veryEarly)} คน`),
+    tile(`ได้พบแพทย์ภายใน ${ON_TIME} นาทีหลังนัด`, nf(a.onTimePct, 1), a.onTimePct == null ? "" : "%", `${otLvl ? icon(otLvl) : ""}ค่ากลางช้ากว่านัด ${nf(a.delayMedian)} นาที`),
+    tile("เวลาแพทย์ว่างจากคนไม่มา", nf(a.freedMinutes), "นาที", "รับ walk-in หรือเลื่อนคิวนัดขึ้นมาได้"),
+  ].join("");
+
+  const notes = appointmentInsights(a);
+  $("apptNotes").innerHTML = notes.map((n) => `<li>${icon(n.level)}<div><div class="title">${esc(n.title)}</div><div class="detail">${esc(n.detail)}</div></div></li>`).join("");
+
+  $("apptTable").innerHTML = `<table><thead><tr><th>คลินิก</th><th>นัด (ถึงเวลาแล้ว)</th><th>ไม่มาตามนัด</th><th>มาก่อนนัด (ค่ากลาง)</th><th>พบแพทย์ช้ากว่านัด (ค่ากลาง)</th><th>พบแพทย์ภายใน ${ON_TIME} นาทีหลังนัด</th><th>เวลาแพทย์ว่าง</th></tr></thead><tbody>${
+    a.byClinic.map((c) => {
+      const ns = c.noShowPct >= 20 ? "critical" : c.noShowPct >= 10 ? "warning" : null;
+      const ot = c.onTimePct == null ? null : c.onTimePct < 40 ? "critical" : c.onTimePct < 60 ? "warning" : null;
+      const delay = c.delayMedian == null ? "–" : c.delayMedian <= 0 ? `ก่อนนัด ${nf(-c.delayMedian)} นาที` : `${nf(c.delayMedian)} นาที`;
+      return `<tr><td>${esc(c.clinic)}</td><td>${nf(c.booked)}</td><td>${ns ? icon(ns) : ""}${nf(c.noShow)} คน (${nf(c.noShowPct, 1)}%)</td>
+        <td>${nf(c.earlyMedian)} นาที</td><td>${delay}</td>
+        <td>${c.onTimePct == null ? "–" : `<span class="bar">${ot ? icon(ot) : ""}${nf(c.onTimePct, 0)}%<span class="meter ${ot || ""}"><span style="width:${c.onTimePct}%"></span></span></span>`}</td>
+        <td>${nf(c.freedMinutes)} นาที</td></tr>`;
+    }).join("")}</tbody></table>`;
+
+  const PPL = "จำนวน (คน)";
+  addChart($("apptCharts"), {
+    type: "stacked_bar", title: "มา/ไม่มาตามนัด ตามเวลานัด", labels: a.bySlot.labels, metric_label: PPL,
+    series: [{ name: "มาตามนัด", values: a.bySlot.came }, { name: "ไม่มาตามนัด", values: a.bySlot.noShow }],
+  });
+  addChart($("apptCharts"), {
+    type: "bar", title: "มาถึงเทียบกับเวลานัด", labels: a.arrival.map((b) => b.label), metric_label: PPL,
+    series: [{ name: "คนไข้นัด", values: a.arrival.map((b) => b.n) }],
+  }, "นับเฉพาะคนที่มาแล้ว");
+}
+
 function renderRecords() {
   $("recCount").textContent = state.visits.length.toLocaleString("th-TH");
   $("recordsBox").closest("section").hidden = !state.visits.length;
   if (!state.visits.length) { $("records").innerHTML = `<p class="hint">ยังไม่มีข้อมูล</p>`; return; }
-  const head = ["คิว", "คลินิก", "ประเภท", "สิทธิ์", ...TIME_FIELDS.map(([, l]) => l), "ผลลัพธ์", ""];
-  const rows = state.visits.map((v, i) => `<tr><td>${esc(v.queue)}</td><td class="left">${esc(v.clinic)}</td><td class="left">${esc(v.type)}</td><td class="left">${esc(v.right)}</td>${
+  const head = ["คิว", "คลินิก", "ประเภท", "สิทธิ์", "เวลานัด", ...TIME_FIELDS.map(([, l]) => l), "ผลลัพธ์", ""];
+  const rows = state.visits.map((v, i) => `<tr><td>${esc(v.queue)}</td><td class="left">${esc(v.clinic)}</td><td class="left">${esc(v.type)}</td><td class="left">${esc(v.right)}</td><td>${toHHMM(v.appt) || "–"}</td>${
     TIME_FIELDS.map(([k]) => `<td>${k === "labDone" && !v.lab ? "ไม่ส่ง" : toHHMM(v[k]) || "–"}</td>`).join("")
   }<td class="left">${esc(v.outcome || "ยังรับบริการ")}</td><td><button type="button" class="link" data-edit="${i}">แก้ไข</button><button type="button" class="link danger" data-del="${i}">ลบ</button></td></tr>`).join("");
   $("records").innerHTML = `<table><thead><tr>${head.map((h, i) => `<th class="${i > 0 && i < 4 ? "left" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
@@ -310,6 +356,8 @@ form.type.innerHTML = VISIT_TYPES.map((t) => opt(t)).join("");
 form.right.innerHTML = RIGHTS.map((r) => opt(r)).join("");
 form.outcome.innerHTML = OUTCOMES.map((o) => opt(o, o || "ยังรับบริการอยู่")).join("");
 form.lab.addEventListener("change", () => { form.labDone.disabled = !form.lab.checked; if (!form.lab.checked) form.labDone.value = ""; });
+const syncAppt = () => { form.appt.disabled = form.type.value !== "นัด"; if (form.appt.disabled) form.appt.value = ""; };
+form.type.addEventListener("change", syncAppt);
 let editing = null;
 
 function nextQueue(clinic) {
@@ -325,6 +373,7 @@ function openVisit(index = null) {
   $("visitTitle").textContent = index != null ? `แก้ไขคิว ${v.queue}` : "เพิ่มคนไข้";
   form.clinic.value = v.clinic; form.type.value = v.type; form.right.value = v.right;
   form.queue.value = v.queue || nextQueue(v.clinic);
+  form.appt.value = toHHMM(v.appt); syncAppt();
   for (const [k] of TIME_FIELDS) form[k].value = toHHMM(v[k]);
   form.lab.checked = Boolean(v.lab); form.labDone.disabled = !v.lab;
   form.outcome.value = v.outcome || "";
@@ -336,7 +385,7 @@ form.addEventListener("submit", (e) => {
   e.preventDefault();
   const v = {
     queue: form.queue.value.trim(), clinic: form.clinic.value, type: form.type.value, right: form.right.value,
-    lab: form.lab.checked, outcome: form.outcome.value,
+    lab: form.lab.checked, outcome: form.outcome.value, appt: form.type.value === "นัด" ? toMin(form.appt.value) : null,
   };
   for (const [k] of TIME_FIELDS) v[k] = toMin(form[k].value);
   if (!v.lab) v.labDone = null;
@@ -402,7 +451,7 @@ $("empty").addEventListener("click", (e) => {
 });
 
 // ---------- CSV ----------
-const CSV_COLS = ["queue", "clinic", "type", "right", "arrive", "screen", "doc_in", "doc_out", "lab", "lab_done", "pay", "drug", "outcome"];
+const CSV_COLS = ["queue", "clinic", "type", "right", "appt", "arrive", "screen", "doc_in", "doc_out", "lab", "lab_done", "pay", "drug", "outcome"];
 const FIELD = { doc_in: "docIn", doc_out: "docOut", lab_done: "labDone" };
 const csvCell = (s) => (/[",\n]/.test(s) ? `"${String(s).replace(/"/g, '""')}"` : String(s));
 
@@ -410,7 +459,7 @@ $("btnExport").addEventListener("click", () => {
   const rows = state.visits.map((v) => CSV_COLS.map((c) => {
     const k = FIELD[c] || c;
     if (c === "lab") return v.lab ? "1" : "0";
-    if (TIME_FIELDS.some(([t]) => t === k)) return toHHMM(v[k]);
+    if (k === "appt" || TIME_FIELDS.some(([t]) => t === k)) return toHHMM(v[k]);
     return csvCell(v[k] ?? "");
   }).join(","));
   const blob = new Blob(["﻿" + [CSV_COLS.join(","), ...rows].join("\n")], { type: "text/csv;charset=utf-8" });
@@ -449,7 +498,7 @@ $("fileCsv").addEventListener("change", async (e) => {
   const rows = parseCsv((await file.text()).replace(/^﻿/, ""));
   const header = (rows.shift() || []).map((h) => h.trim().toLowerCase());
   const idx = Object.fromEntries(CSV_COLS.map((c) => [c, header.indexOf(c)]));
-  if (idx.queue < 0 || idx.clinic < 0 || idx.arrive < 0) {
+  if (idx.queue < 0 || idx.clinic < 0 || (idx.arrive < 0 && idx.appt < 0)) {
     alert(`ไม่พบคอลัมน์ที่ต้องใช้ หัวตารางต้องมี: ${CSV_COLS.join(", ")}\n(ลอง "ส่งออก CSV" เพื่อดูรูปแบบ)`);
     return;
   }
@@ -471,6 +520,9 @@ $("fileCsv").addEventListener("change", async (e) => {
       v[k] = m ?? null;
     }
     if (!v.lab) v.labDone = null;
+    const appt = toMin(get("appt"));
+    if (appt === undefined) timeErr = `เวลานัด "${get("appt")}" ไม่ถูกต้อง`;
+    v.appt = v.type === "นัด" ? appt ?? null : null;
     const err = timeErr || validateVisit(v) || (ok.some((x) => x.queue === v.queue) ? `คิว ${v.queue} ซ้ำ` : null);
     if (err) bad.push(`แถว ${n + 2}: ${err}`); else ok.push(v);
   });
@@ -542,8 +594,8 @@ const OFFLINE_TAG = "ออฟไลน์ · ตอบด้วยสคริ�
 const answerOffline = (el, q, note) =>
   showAnswer(el, answerOpd(q, state.visits, state.settings), "สคริปต์คำนวณ", note ? `${note} · ${OFFLINE_TAG}` : OFFLINE_TAG);
 const payload = () => ({
-  visits: state.visits.map(({ queue, clinic, type, right, lab, outcome, ...t }) => ({
-    queue, clinic, type, right, lab, outcome, ...Object.fromEntries(TIME_FIELDS.map(([k]) => [k, t[k] ?? null])),
+  visits: state.visits.map(({ queue, clinic, type, right, lab, outcome, appt, ...t }) => ({
+    queue, clinic, type, right, lab, outcome, appt: appt ?? null, ...Object.fromEntries(TIME_FIELDS.map(([k]) => [k, t[k] ?? null])),
   })),
   settings: { asOf: state.settings.asOf, docStart: state.settings.docStart, total: state.settings.total, limits: state.settings.limits },
 });

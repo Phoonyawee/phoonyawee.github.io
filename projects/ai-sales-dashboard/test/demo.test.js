@@ -95,3 +95,24 @@ test("'how much' questions answer with the total first", () => {
   assert.deepEqual(r.steps[0].input.filters.salesperson, ["สุดารัตน์ คงเพชร"]);
   assert.match(r.answer, /^โน้ตบุ๊ก.*ของสุดารัตน์ คงเพชร ทั้งปี 2569: ยอดขายรวม \*\*/);
 });
+
+test("top-N แล้วอ้างถึงทั้งชุด: ใคร/สาขาไหนขายสินค้าเหล่านี้", () => {
+  demo.reset();
+  const r = demo.answer("สินค้ายอดนิยมสามอันดับ และใครขายสินค้าเหล่านี้ได้มากสุด และสาขาไหนขายสินค้าพวกนี้ได้");
+  assert.equal(r.matched, true);
+  assert.equal(r.steps[0].input.limit, 3, "สามอันดับ = 3");
+  const top3 = createSalesDB(data).query({ group_by: "product", sort: "desc", limit: 3 }).labels;
+  const queries = r.steps.filter((s) => s.tool === "query_sales").map((s) => s.input);
+  const who = queries.find((q) => q.group_by === "salesperson" && !q.split_by);
+  const where = queries.find((q) => q.group_by === "branch" && !q.split_by);
+  assert.deepEqual(who.filters.product, top3, "กรองตามสินค้า 3 อันดับ ไม่ใช่ยอดรวมทุกสินค้า");
+  assert.deepEqual(where.filters.product, top3);
+  assert.match(r.answer, /แยกรายสินค้า/);
+  assert.equal(r.charts.length, 3);
+  // คำถามต่อเนื่อง: ยังจำชุดเดิม
+  const next = demo.answer("แล้วใครขายสินค้าเหล่านี้ได้น้อยสุด");
+  assert.deepEqual(next.steps[0].input.filters.product, top3);
+  assert.equal(next.steps[0].input.sort, "asc");
+  demo.reset();
+  assert.equal(firstQuery("พนักงานท็อปห้า").limit, 5);
+});
