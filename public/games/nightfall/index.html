@@ -1,1 +1,42 @@
-<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NIGHTFALL · นักล่าราตรี</title><link rel="stylesheet" href="/games/nightfall/style.css"></head><body><header><a href="/#products">✦ NIGHTFALL <small>SURVIVE THE HOLLOW</small></a><button id="pause">หยุดพัก · P</button></header><main><section class="heading"><div><p class="eyebrow">SURVIVAL ARENA / 01</p><h1>นักล่า<span>ราตรี</span></h1><p>หนึ่งนักล่า ฝูงเงามืด และรุ่งอรุณที่คุณต้องไปให้ถึง</p></div><div class="record">BEST RECORD<strong id="best">00:00</strong></div></section><div class="arena"><canvas id="game" aria-label="สนามเอาตัวรอด ใช้ WASD หรือปุ่มลูกศรเคลื่อนที่ ยิงอัตโนมัติ"></canvas><div class="hud"><div><small>VITALITY</small><div class="health"><i id="hpbar"></i></div><b id="hp">100 / 100</b></div><div class="timer"><strong id="time">00:00</strong><small>เอาตัวรอด 03:00 แล้วกำจัดบอส</small></div><div class="kills"><small>ELIMINATIONS</small><strong id="kills">0</strong></div></div><div class="xp"><i id="xpbar"></i><span id="level">LEVEL 1</span></div><div class="overlay" id="overlay"><div class="dialog" id="dialog"></div></div><div id="touch"><button data-dir="up" aria-label="ขึ้น">↑</button><div><button data-dir="left" aria-label="ซ้าย">←</button><button data-dir="down" aria-label="ลง">↓</button><button data-dir="right" aria-label="ขวา">→</button></div></div></div><section class="bottom"><div><span class="key">W A S D</span> / <span class="key">↑ ↓ ← →</span> เคลื่อนที่ <span class="dot">·</span> ยิงอัตโนมัติ <span class="dot">·</span> <span class="key">P</span> หยุดพัก</div><div id="build">เก็บคริสตัลเพื่อเลือกสกิล</div></section><section class="tips"><article><b>01 / เคลื่อนที่ไว้</b><p>รักษาระยะจากฝูงเงา อย่ายืนยิงอยู่กับที่</p></article><article><b>02 / เก็บคริสตัล</b><p>คริสตัลสีฟ้าให้ EXP เพิ่มเลเวลและเลือกอัปเกรด</p></article><article><b>03 / รอดถึงรุ่งอรุณ</b><p>เอาตัวรอด 3 นาที แล้วกำจัดผู้กลืนแสงเพื่อชนะ</p></article></section><footer>NIGHTFALL <span>A playable survival experiment · Original canvas artwork</span></footer></main><script src="/games/nightfall/game.js"></script></body></html>
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b1218">
+  <title>NIGHTFALL · นักล่าราตรี</title>
+  <link rel="stylesheet" href="./style.css?v=lantern">
+  <script defer src="./game.js?v=lantern"></script>
+</head>
+<body>
+<main>
+  <header><a href="/#products">← พอร์ตโฟลิโอ</a><button id="pause" disabled>พัก <kbd>P</kbd></button></header>
+  <section class="masthead">
+    <div><h1>NIGHTFALL</h1><p>นักล่าราตรี</p></div>
+    <div class="record"><small>เวลาที่รอดนานที่สุด</small><strong id="best">00:00</strong></div>
+  </section>
+  <div class="status">
+    <div class="vital"><small>พลังชีวิต <b id="hp">100 / 100</b></small><div class="meter"><i id="hpbar"></i></div></div>
+    <div class="clock"><strong id="time">00:00</strong><small id="phase">ความเงียบก่อนค่ำ</small></div>
+    <div class="stats"><small>กำจัด</small><strong id="kills">00</strong></div>
+  </div>
+  <section class="arena" id="arena" aria-label="สนาม NIGHTFALL">
+    <canvas id="game" tabindex="-1" aria-label="สนามเอาตัวรอด เคลื่อนที่ด้วย WASD หรือลูกศร กด Space เพื่อพุ่ง"></canvas>
+    <div class="boss" id="boss" hidden><small>ผู้กลืนแสง</small><div class="meter"><i id="bossbar"></i></div></div>
+    <div id="touch" hidden>
+      <div id="stick" aria-hidden="true"><i id="knob"></i></div>
+      <button id="dash" aria-label="พุ่งหลบ">พุ่ง</button>
+    </div>
+    <div class="overlay" id="overlay">
+      <section class="dialog" id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title"></section>
+    </div>
+  </section>
+  <div class="progress">
+    <span id="level">LV 01</span><div class="meter"><i id="xpbar"></i></div>
+    <span class="dash-status" id="dashStatus">พุ่งพร้อม</span>
+  </div>
+  <p class="help desktop"><kbd>WASD</kbd> / <kbd>↑↓←→</kbd> เคลื่อนที่ <b>·</b> <kbd>Space</kbd> พุ่ง <b>·</b> ยิงอัตโนมัติ</p>
+  <p class="help mobile">ลากในสนามเพื่อเดิน แตะ “พุ่ง” ด้วยอีกนิ้ว <b>·</b> ยิงอัตโนมัติ</p>
+</main>
+</body>
+</html>
