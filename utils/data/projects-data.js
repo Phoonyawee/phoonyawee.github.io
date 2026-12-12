@@ -1,5 +1,16 @@
 export const projectsData = [
   {
+    id: 7,
+    name: "OPD Flow Dashboard",
+    description:
+      "A hospital outpatient dashboard: enter patient visits or load a simulated morning, then see waiting time per step, the bottleneck, peak hours, patients waiting past the standard, and auto-generated insights. All data stays in the browser and resets on refresh.",
+    tools: ["JavaScript", "Chart.js", "Data Visualization", "Healthcare"],
+    role: "Frontend Developer",
+    code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/public/projects/opd-dashboard",
+    demo: "/projects/opd-dashboard/",
+    image: "/image/opd-dashboard.png",
+  },
+  {
     id: 6,
     name: "AI Sales Dashboard",
     description:

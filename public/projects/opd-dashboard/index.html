@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OPD Flow Dashboard</title>
+<meta name="description" content="Dashboard สถิติผู้ป่วยนอก (OPD): ระยะเวลารอแต่ละขั้นตอน คอขวด ช่วงเวลาที่คนไข้แน่น และคนที่รอนานเกินเกณฑ์ ข้อมูลอยู่ในเครื่องผู้ใช้เท่านั้น">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>OPD Flow Dashboard</h1>
+    <p class="muted">สถิติผู้ป่วยนอกและระยะเวลารอคอย ณ เวลา <b id="asOfLabel">–</b></p>
+  </div>
+  <div class="badges">
+    <span id="sampleBadge" class="pill sample" hidden>ข้อมูลจำลอง</span>
+    <span class="pill" title="ไม่ได้บันทึกหรือส่งข้อมูลไปที่ใด">ข้อมูลอยู่ในหน้านี้เท่านั้น · รีเฟรชแล้วหาย</span>
+  </div>
+</header>
+
+<main>
+  <section class="panel toolbar">
+    <div class="actions">
+      <button type="button" id="btnAdd">+ เพิ่มคนไข้</button>
+      <button type="button" id="btnSample" class="ghost">ใส่ข้อมูลตัวอย่าง</button>
+      <label class="button ghost" tabindex="0">นำเข้า CSV<input type="file" id="fileCsv" accept=".csv,text/csv" hidden></label>
+      <button type="button" id="btnExport" class="ghost">ส่งออก CSV</button>
+      <button type="button" id="btnSettings" class="ghost">ตั้งค่าเกณฑ์</button>
+      <button type="button" id="btnClear" class="ghost danger">ล้างข้อมูล</button>
+    </div>
+    <div class="filters">
+      <label>คลินิก <select id="fClinic"><option value="">ทุกคลินิก</option></select></label>
+      <label>ประเภท <select id="fType"><option value="">ทั้งหมด</option></select></label>
+      <label>สิทธิ์การรักษา <select id="fRight"><option value="">ทั้งหมด</option></select></label>
+      <label>เวลาอ้างอิง (ตอนนี้) <input type="time" id="asOf"></label>
+    </div>
+  </section>
+
+  <section id="empty" class="panel empty">
+    <h2>ยังไม่มีข้อมูล</h2>
+    <p>เพิ่มคนไข้ทีละคน นำเข้าไฟล์ CSV หรือลองใส่ข้อมูลตัวอย่าง (จำลองคิว OPD หนึ่งเช้า) เพื่อดูว่า dashboard แสดงอะไรบ้าง</p>
+    <div class="actions">
+      <button type="button" data-action="sample">ใส่ข้อมูลตัวอย่าง</button>
+      <button type="button" data-action="add" class="ghost">+ เพิ่มคนไข้เอง</button>
+    </div>
+    <p class="muted">ใช้เลขคิวแทนชื่อ ห้ามใส่ข้อมูลที่ระบุตัวตนผู้ป่วยจริง ข้อมูลทั้งหมดอยู่ในหน้านี้เท่านั้น ไม่ได้ส่งไปที่ใด</p>
+  </section>
+
+  <div id="dash" hidden>
+    <section class="kpis" id="kpis"></section>
+
+    <section class="panel">
+      <h2>สรุปอัตโนมัติ</h2>
+      <ul id="insights" class="insights"></ul>
+    </section>
+
+    <section class="grid" id="charts"></section>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>คนไข้ที่ยังอยู่ในระบบ <span class="muted" id="waitingNote"></span></h2>
+        <div id="waiting" class="table-wrap"></div>
+      </section>
+      <section class="panel">
+        <h2>เวลาเริ่มตรวจคนแรกของแต่ละคลินิก</h2>
+        <div id="docStart" class="table-wrap"></div>
+      </section>
+    </div>
+  </div>
+
+  <section class="panel">
+    <details id="recordsBox">
+      <summary><h2>รายการข้อมูลทั้งหมด (<span id="recCount">0</span>)</h2></summary>
+      <div id="records" class="table-wrap tall"></div>
+    </details>
+  </section>
+
+  <p class="muted foot">
+    โปรเจกต์ตัวอย่าง ไม่ใช่ระบบสำหรับใช้งานจริง · เกณฑ์เวลาเป็นค่าตั้งต้นที่ปรับได้ ·
+    <a href="https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/public/projects/opd-dashboard">source code</a>
+  </p>
+</main>
+
+<dialog id="visitDlg">
+  <form id="visitForm" novalidate>
+    <h2 id="visitTitle">เพิ่มคนไข้</h2>
+    <div class="form-grid">
+      <label>เลขคิว <input name="queue" maxlength="12" required></label>
+      <label>คลินิก <select name="clinic"></select></label>
+      <label>ประเภท <select name="type"></select></label>
+      <label>สิทธิ์การรักษา <select name="right"></select></label>
+    </div>
+    <p class="muted">เวลาแต่ละจุด (เว้นว่างได้ถ้ายังไปไม่ถึง)</p>
+    <div class="form-grid times">
+      <label>มาถึง/ลงทะเบียน <input type="time" name="arrive" required></label>
+      <label>คัดกรองเสร็จ <input type="time" name="screen"></label>
+      <label>เข้าห้องตรวจ <input type="time" name="docIn"></label>
+      <label>ตรวจเสร็จ <input type="time" name="docOut"></label>
+      <label class="check"><input type="checkbox" name="lab"> ส่ง Lab/X-ray</label>
+      <label>ได้ผล Lab/X-ray <input type="time" name="labDone" disabled></label>
+      <label>ชำระเงินเสร็จ <input type="time" name="pay"></label>
+      <label>รับยาเสร็จ <input type="time" name="drug"></label>
+    </div>
+    <label class="wide">ผลลัพธ์ <select name="outcome"></select></label>
+    <p class="form-error" id="visitError" role="alert"></p>
+    <div class="actions end">
+      <button type="button" class="ghost" data-close>ยกเลิก</button>
+      <button type="submit">บันทึก</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settingsDlg">
+  <form id="settingsForm" novalidate>
+    <h2>ตั้งค่าเกณฑ์</h2>
+    <p class="muted">ใช้ตัดสินว่าใครรอนานเกินไป ปรับให้ตรงกับมาตรฐานของโรงพยาบาลคุณได้</p>
+    <div class="form-grid">
+      <label>เวลารวมไม่เกิน (นาที) <input type="number" name="total" min="10" max="600" step="5"></label>
+      <label>แพทย์เริ่มตรวจตามตาราง <input type="time" name="docStart"></label>
+      <label>รอคัดกรองไม่เกิน <input type="number" name="screen" min="1" max="300"></label>
+      <label>รอพบแพทย์ไม่เกิน <input type="number" name="doctor" min="1" max="300"></label>
+      <label>รอผล Lab/X-ray ไม่เกิน <input type="number" name="lab" min="1" max="300"></label>
+      <label>รอชำระเงินไม่เกิน <input type="number" name="pay" min="1" max="300"></label>
+      <label>รอรับยาไม่เกิน <input type="number" name="drug" min="1" max="300"></label>
+    </div>
+    <p class="form-error" id="settingsError" role="alert"></p>
+    <div class="actions end">
+      <button type="button" class="ghost" data-close>ยกเลิก</button>
+      <button type="submit">บันทึก</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="vendor/chart.umd.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
