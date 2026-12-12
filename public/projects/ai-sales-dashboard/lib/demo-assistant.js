@@ -54,6 +54,11 @@ const PRODUCT_ALIASES = {
 };
 const OTHER_PLACES = ["เชียงใหม่", "ภูเก็ต", "ขอนแก่น", "โคราช", "นครราชสีมา", "หาดใหญ่", "สงขลา", "อยุธยา", "นนทบุรี", "ปทุมธานี", "พัทยา", "อุดรธานี", "เชียงราย", "สุราษฎร์", "พิษณุโลก"];
 
+// คำที่ชี้กลับไปยังสิ่งที่เพิ่งตอบ
+const REF_WORDS = /(สินค้า|ตัว|อัน|รุ่น|สาขา|คน|หมวด|พนักงาน)(?:นั้น|นี้|ดังกล่าว|เดียวกัน)|ดังกล่าว/;
+const REF_DIM = { "สินค้า": "product", "รุ่น": "product", "สาขา": "branch", "คน": "salesperson", "พนักงาน": "salesperson", "หมวด": "category" };
+// คำที่บอกว่าเป็นคำถาม ใช้แยกคำถามซ้อน "A และ B"
+const ASK_WORDS = /ไหน|ใคร|อะไร|เท่าไหร่|เท่าไร|กี่|อันดับ|top|ท็อป|ที่สุด|สุด|ขายดี|แนวโน้ม|สัดส่วน|เป้า|อย่างไร|ยังไง|ไหม|มั้ย/;
 const norm = (s) => String(s).toLowerCase().replace(/[\s"'“”]+/g, "");
 const has = (q, words) => words.some((w) => q.includes(w));
 const pad = (n) => String(n).padStart(2, "0");
@@ -75,7 +80,8 @@ export function createDemoAssistant(db) {
   const fullNames = Object.fromEntries(info.salespeople.map((n) => [norm(n), n]));
 
   /** แยกความหมายของคำถาม */
-  function parse(question) {
+  // ctx = { refs: {dim: value} สิ่งที่เคยตอบไป, last: มิติของคำตอบล่าสุด, inherit: ตัวกรองของคำถามย่อยก่อนหน้า, continued }
+  function parse(question, ctx = {}) {
     let q = norm(question);
     const f = {};
     const take = (dim, value) => { (f[dim] ||= []).includes(value) || f[dim].push(value); };
@@ -108,6 +114,20 @@ export function createDemoAssistant(db) {
     if (/ครึ่ง(ปี)?หลัง/.test(q)) { from = 7; to = 12; }
     if (from) { f.month_from = `2026-${pad(from)}`; f.month_to = `2026-${pad(to)}`; }
 
+    // อ้างถึงคำตอบก่อนหน้า เช่น "สินค้านั้น", "ตัวนั้น", "คนนี้", "สาขาดังกล่าว"
+    // หรือคำถามย่อยที่ขึ้นต้นด้วยกริยาเลย เช่น "...และขายดีที่สาขาไหน" (ประธานคือสิ่งที่เพิ่งตอบ)
+    const refs = ctx.refs || {};
+    const m = q.match(REF_WORDS);
+    let refDim = null;
+    if (m) refDim = REF_DIM[m[1]] && refs[REF_DIM[m[1]]] ? REF_DIM[m[1]] : ctx.last; // "สินค้านั้น" = สินค้าที่เพิ่งตอบ, "ตัวนั้น" = สิ่งล่าสุด
+    else if (ctx.continued && /^(?:ขาย|ทำ|มี|ได้|กำไร|อยู่|เป็น)/.test(q)) refDim = ctx.last;
+    if (refDim && refs[refDim] && !f[refDim]) take(refDim, refs[refDim]);
+    // ขอบเขตที่พูดไว้ในคำถามย่อยก่อนหน้า (ช่วงเวลา สาขา หมวด) ใช้ต่อถ้าคำถามนี้ไม่ได้ระบุเอง
+    const inherited = new Set();
+    const prev = ctx.inherit || {};
+    for (const k of ["branch", "category"]) if (prev[k] && !f[k]) { f[k] = prev[k]; inherited.add(k); }
+    if (prev.month_from && !f.month_from) { f.month_from = prev.month_from; f.month_to = prev.month_to; inherited.add("month"); }
+
     // ตัวชี้วัด
     let metric = "sales", metricFound = false;
     for (const [m, words] of METRIC_WORDS) if (has(q, words)) { metric = m; metricFound = true; break; }
@@ -123,6 +143,8 @@ export function createDemoAssistant(db) {
     if ((/สินค้า(?!.*หมวด)|ตัวไหน|รุ่นไหน|ชิ้นไหน|อะไรขายดี|ขายดีอะไร|ไอเทม|product/.test(q) && !q.includes("หมวดสินค้า")) && !(f.product?.length === 1)) group.add("product");
     // เปรียบเทียบสิ่งเดียวกันหลายตัว เช่น "มือถือกับคอมพิวเตอร์" -> จัดกลุ่มตามมิตินั้น
     for (const d of ["category", "branch", "product", "salesperson"]) if (f[d]?.length >= 2) group.add(d);
+    for (const d of group) if (inherited.has(d)) delete f[d]; // ถามแยกตามมิตินั้นเอง ไม่ต้องกรองตามของเดิม
+    if (inherited.has("month") && (group.has("month") || group.has("quarter"))) { delete f.month_from; delete f.month_to; }
 
     const intent = {
       target: /เป้า|target/.test(q),
@@ -183,8 +205,7 @@ export function createDemoAssistant(db) {
   }
 
   // ---------- สร้างคำตอบ ----------
-  function respond(question) {
-    const p = parse(question);
+  function respondOne(p) {
     const steps = [];
     const charts = [];
     const run = (tool, params) => {
@@ -284,7 +305,7 @@ export function createDemoAssistant(db) {
       const list = d.labels.map((l, i) => `${l} ${pct(v[i], total)}%`).join(", ");
       const text = `สัดส่วน${mName}ตาม${DIM_NAME[dim]} ${scopeAll(f)}: **${d.labels[0]}** มากที่สุด ${pct(v[0], total)}% (${fmt(metric, v[0])}) จากทั้งหมด ${fmt(metric, total)}\n\n${list}`;
       chart(d.labels.length <= 6 ? "doughnut" : "horizontal_bar", `สัดส่วน${mName}ตาม${DIM_NAME[dim]} ${scopeAll(f)}`.trim(), "query_sales", params, d);
-      return { answer: text, charts, steps, matched: true };
+      return { answer: text, charts, steps, matched: true, ref: { dim, value: d.labels[0] } };
     }
 
     // 4) จัดอันดับตามสาขา/หมวด/สินค้า/พนักงาน
@@ -308,7 +329,7 @@ export function createDemoAssistant(db) {
       if (metric === "margin_pct" && rankDim === "product") text += "\n\nอัตรากำไรต่อสินค้าคงที่ทั้งปี เพราะราคาขายและต้นทุนต่อหน่วยไม่เปลี่ยน";
       const type = rankDim === "branch" || rankDim === "category" ? "bar" : "horizontal_bar";
       chart(type, `${mName}ตาม${DIM_NAME[rankDim]} ${scopeAll(f)}`.trim(), "query_sales", params, d);
-      return { answer: text, charts, steps, matched: true };
+      return { answer: text, charts, steps, matched: true, ref: { dim: rankDim, value: d.labels[0] } };
     }
 
     // 5) ตัวเลขรวม (มีตัวชี้วัดหรือมีตัวกรองแต่ไม่ได้ถามแยกกลุ่ม)
@@ -336,5 +357,62 @@ export function createDemoAssistant(db) {
     };
   }
 
-  return { answer: respond, parse };
+  // แยกคำถามซ้อน: แยกที่ "และ/แล้ว/," เฉพาะเมื่อทั้งสองฝั่งเป็นคำถามในตัวเอง
+  // ("มือถือและคอมพิวเตอร์" หรือ "ยอดขายและกำไร" จะไม่ถูกแยก)
+  function splitQuestion(question) {
+    const parts = [];
+    for (const piece of question.split(/\s*(?:และ|แล้วก็|แล้ว|,|\?)\s*/).map((x) => x.trim()).filter(Boolean)) {
+      if (parts.length && ASK_WORDS.test(norm(piece)) && ASK_WORDS.test(norm(parts.at(-1)))) parts.push(piece);
+      else if (parts.length) parts[parts.length - 1] += ` และ ${piece}`;
+      else parts.push(piece);
+    }
+    return parts.length ? parts.slice(0, 3) : [question];
+  }
+
+  // จำคำตอบล่าสุดไว้ให้คำถามถัดไปอ้างถึงได้ ("แล้วสาขาไหนขายตัวนั้นได้มากสุด", "แล้วระยองล่ะ")
+  const memory = { refs: {}, last: null, question: null, overrides: {} };
+
+  function respond(question) {
+    const q = norm(question);
+    // คำถามต่อเนื่องแบบสั้น "แล้วระยองล่ะ": ใช้คำถามเดิม เปลี่ยนแค่ตัวกรองที่พูดถึง
+    if (memory.question && /(?:ล่ะ|ละ|หล่ะ)$/.test(q) && !ASK_WORDS.test(q)) {
+      const change = parse(question).filters;
+      if (Object.keys(change).length) {
+        const overrides = { ...memory.overrides, ...change };
+        const p = parse(memory.question, { refs: memory.refs, last: memory.last });
+        Object.assign(p.filters, overrides);
+        return finish(memory.question, [respondOne(p)], overrides);
+      }
+    }
+    const results = [];
+    const refs = { ...memory.refs };
+    let last = memory.last, inherit = {};
+    for (const [i, part] of splitQuestion(question).entries()) {
+      const p = parse(part, { refs, last, inherit, continued: i > 0 });
+      const r = respondOne(p);
+      results.push(r);
+      for (const [d, vals] of Object.entries(p.filters)) if (Array.isArray(vals) && vals.length === 1) refs[d] = vals[0];
+      if (r.ref) { refs[r.ref.dim] = r.ref.value; last = r.ref.dim; }
+      inherit = p.filters;
+    }
+    return finish(question, results, {}, refs, last);
+  }
+
+  function finish(question, results, overrides = {}, refs = memory.refs, last = memory.last) {
+    const ok = results.filter((r) => r.matched);
+    const use = ok.length ? ok : results.slice(0, 1);
+    if (ok.length) {
+      const lastRef = [...use].reverse().find((r) => r.ref);
+      Object.assign(memory, { question, overrides, refs: { ...refs }, last: lastRef ? lastRef.ref.dim : last });
+      if (lastRef) memory.refs[lastRef.ref.dim] = lastRef.ref.value;
+    }
+    return {
+      answer: use.map((r) => r.answer).join("\n\n"),
+      charts: use.flatMap((r) => r.charts).slice(0, 4),
+      steps: use.flatMap((r) => r.steps),
+      matched: ok.length > 0,
+    };
+  }
+
+  return { answer: respond, parse, reset: () => Object.assign(memory, { refs: {}, last: null, question: null, overrides: {} }) };
 }

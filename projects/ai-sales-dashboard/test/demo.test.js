@@ -52,3 +52,26 @@ test("out-of-scope questions are answered honestly without charts", () => {
   }
   assert.equal(demo.answer("ราคาทองวันนี้").matched, false);
 });
+
+test("compound questions answer every part and link 'สินค้านั้น' to the first answer", () => {
+  const d = createDemoAssistant(createSalesDB(data));
+  const r = d.answer("สินค้าขายดี และพนักงานคนไหนขายสินค้านั้นได้เยอะสุด");
+  assert.equal(r.charts.length, 2);
+  assert.deepEqual(r.steps[2].input.filters, { product: ['โน้ตบุ๊ก Office 14"'] });
+  assert.equal(r.steps[2].input.group_by, "salesperson");
+  assert.match(r.answer, /โน้ตบุ๊ก Office 14"\*\*[\s\S]*สุดารัตน์ คงเพชร\*\* ที่ 1,946,700/);
+  // ไม่แยกคำว่า "และ" ที่เชื่อมสิ่งของ
+  assert.equal(d.answer("เปรียบเทียบชลบุรีและระยอง").charts.length, 1);
+});
+
+test("follow-up questions remember the previous answer", () => {
+  const d = createDemoAssistant(createSalesDB(data));
+  d.answer("สินค้าไหนขายดีที่สุด");
+  d.answer("ใครขายตัวนั้นได้มากที่สุด");
+  const s = d.answer("แล้วสาขาไหนขายสินค้านั้นได้เยอะสุด").steps[0].input;
+  assert.deepEqual([s.group_by, s.filters], ["branch", { product: ['โน้ตบุ๊ก Office 14"'] }]);
+  assert.match(d.answer("คนนั้นขายได้เท่าไหร่").answer, /สุดารัตน์ คงเพชร.*10,513,870/);
+  d.answer("ชลบุรีเดือนไหนยอดขายดีที่สุด");
+  assert.deepEqual(d.answer("แล้วระยองล่ะ").steps[0].input.filters, { branch: ["ระยอง"] });
+  assert.deepEqual(d.answer("แล้วไตรมาส 2 ล่ะ").steps[0].input.filters, { branch: ["ระยอง"], month_from: "2026-04", month_to: "2026-06" });
+});
