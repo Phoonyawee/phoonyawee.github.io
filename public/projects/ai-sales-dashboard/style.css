@@ -83,4 +83,7 @@ th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: rig
 th:first-child, td:first-child { text-align: left; }
 th { color: var(--text-secondary); font-weight: 500; position: sticky; top: 0; background: var(--surface-1); }
 .foot { text-align: center; }
-.demo-tag { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+.mode-tag { font-size: 12px; color: var(--text-secondary); }
+.pill { display: inline-flex; align-items: center; gap: 6px; }
+.pill .pill-off { font-size: 11px; padding: 1px 8px; border-radius: 99px; background: transparent; color: var(--text-secondary); border-color: var(--line); }
+.pill .pill-off:hover { color: var(--text-primary); border-color: var(--accent); }

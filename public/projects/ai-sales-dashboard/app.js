@@ -1,12 +1,13 @@
 // หน้า dashboard: กราฟพื้นฐานคำนวณใน browser ได้เลย (ใช้ได้บน GitHub Pages)
-// ส่วน "ถาม AI": ถ้ามี backend ที่ตั้ง API key ไว้ จะส่งไปให้ Claude + MCP server
-// ถ้าไม่มี (เช่นบน GitHub Pages) จะใช้โหมดเดโม: ตอบด้วยสคริปต์จากข้อมูลจริงใน browser ไม่เรียก AI ไม่มีค่าใช้จ่าย
+// ส่วน "ถาม AI": ปกติตอบแบบออฟไลน์ (สคริปต์จากข้อมูลจริงใน browser ไม่เรียก AI ไม่มีค่าใช้จ่าย)
+// พิมพ์คีย์เวิร์ดในช่องแชทเพื่อสลับเป็น AI จริง: backend -> Claude -> MCP server (จำกัดวันละ 10 / เดือนละ 50 คำถาม)
 import { createSalesDB } from "./lib/sales-query.js";
 import { createDemoAssistant } from "./lib/demo-assistant.js";
+import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
 import { chartCard, destroyIn, registerEntities, fmt } from "./charts.js";
 
 const $ = (id) => document.getElementById(id);
-const API = (window.AI_DASHBOARD_CONFIG?.apiBase || "").replace(/\/$/, "");
+const CONFIG = window.AI_DASHBOARD_CONFIG || {};
 const EXAMPLES = [
   "ยอดขายรายเดือนของแต่ละสาขาเป็นอย่างไร",
   "สัดส่วนยอดขายแต่ละหมวดสินค้า",
@@ -81,23 +82,23 @@ resetFilters();
 renderDashboard();
 
 // ---------- ถาม AI ----------
-let aiReady = false;
-const history = [];
+const history = []; // เฉพาะบทสนทนาในโหมด AI จริง
 const demo = createDemoAssistant(db);
-const DEMO_PILL = "โหมดเดโม · ไม่เสียค่า AI";
-async function checkAi() {
+const ai = createAiMode({ apiBase: CONFIG.apiBase, project: "sales", keywordHash: CONFIG.keywordHash, onChange: renderPill });
+
+function renderPill() {
   const pill = $("aiStatus");
-  pill.textContent = DEMO_PILL;
-  pill.className = "pill off";
-  if (!API && location.hostname.endsWith("github.io")) return; // บน GitHub Pages ไม่มี backend: ไม่ต้องเรียกเลย
-  try {
-    const res = await fetch(`${API}/api/health`, { signal: AbortSignal.timeout(15000) });
-    aiReady = Boolean((await res.json()).ai);
-  } catch { /* ไม่มี backend -> ใช้โหมดเดโม */ }
-  pill.textContent = aiReady ? "AI พร้อมใช้งาน" : DEMO_PILL;
-  pill.className = `pill ${aiReady ? "on" : "off"}`;
+  if (ai.active) {
+    pill.className = "pill on";
+    pill.innerHTML = `AI จริง · ${escapeHtml(modelName(ai.model))}${ai.status ? ` · ${remainingText(ai.status)}` : ""} <button type="button" class="pill-off" title="กลับไปโหมดออฟไลน์">ปิด</button>`;
+    pill.querySelector("button").onclick = () => { ai.lock(); history.length = 0; };
+  } else {
+    pill.className = "pill off";
+    pill.textContent = "โหมดออฟไลน์ · ไม่เสียค่า AI";
+  }
 }
-checkAi();
+renderPill();
+ai.checkStatus(); // ดูโควตา (ไม่เสียค่า AI) ถ้าเต็มจะขึ้นป้ายมุมจอ
 
 $("examples").innerHTML = EXAMPLES.map((q) => `<button type="button">${q}</button>`).join("");
 $("examples").addEventListener("click", (e) => {
@@ -106,7 +107,7 @@ $("examples").addEventListener("click", (e) => {
   $("askForm").requestSubmit();
 });
 
-const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 const richText = (s) => escapeHtml(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
 
 function bubble(cls, html) {
@@ -114,11 +115,13 @@ function bubble(cls, html) {
   el.className = cls;
   el.innerHTML = html;
   $("conversation").append(el);
+  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
   return el;
 }
 
-function showAnswer(el, out, stepsLabel) {
-  el.innerHTML = `<div class="text">${richText(out.answer)}</div>`;
+function showAnswer(el, out, stepsLabel, tag) {
+  el.className = "msg-a";
+  el.innerHTML = `${tag ? `<div class="mode-tag">${escapeHtml(tag)}</div>` : ""}<div class="text">${richText(out.answer)}</div>`;
   if (out.charts?.length) {
     const box = document.createElement("div");
     box.className = "charts";
@@ -132,38 +135,46 @@ function showAnswer(el, out, stepsLabel) {
   }
 }
 
+const OFFLINE_TAG = "ออฟไลน์ · ตอบด้วยสคริปต์จากข้อมูลจริง ไม่ได้เรียก AI";
+const answerOffline = (el, question, note) => showAnswer(el, demo.answer(question), "สคริปต์เรียก tools", note ? `${note} · ${OFFLINE_TAG}` : OFFLINE_TAG);
+const busy = (on) => { $("askBtn").disabled = on; };
+
+async function unlockAi(text) {
+  const el = bubble("msg-a", `<div class="text thinking">กำลังเชื่อมต่อ AI (ถ้าเซิร์ฟเวอร์หลับอยู่ อาจใช้เวลาเกือบ 1 นาที)</div>`);
+  const r = await ai.unlock(text);
+  if (!r.ok) {
+    el.className = "msg-a error";
+    el.innerHTML = `<div class="text">${escapeHtml(r.message)}</div>`;
+    return;
+  }
+  el.innerHTML = `<div class="text">เปิดโหมด AI จริงแล้ว: <strong>${escapeHtml(modelName(ai.model))}</strong> ตอบโดยเรียก tools ของ MCP server
+${remainingText(ai.status)} (เดือนนี้เหลือ ${ai.status.month.limit - ai.status.month.used} ข้อ) พิมพ์คำถามได้เลย</div>`;
+}
+
 $("askForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const question = $("question").value.trim();
-  if (!question) return;
+  if (!question || $("askBtn").disabled) return;
   bubble("msg-q", escapeHtml(question));
   $("question").value = "";
-
-  if (!aiReady) {
-    const out = demo.answer(question);
-    const answer = bubble("msg-a", "");
-    showAnswer(answer, out, "สคริปต์เดโมเรียก tools");
-    answer.insertAdjacentHTML("afterbegin", `<div class="demo-tag">โหมดเดโม · ตอบด้วยสคริปต์จากข้อมูลจริง ไม่ได้เรียก AI</div>`);
-    answer.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    return;
-  }
-  const answer = bubble("msg-a", `<div class="text thinking">กำลังวิเคราะห์ข้อมูล</div>`);
-  answer.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  $("askBtn").disabled = true;
+  busy(true);
   try {
-    const res = await fetch(`${API}/api/ask`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, history }),
-    });
-    const out = await res.json();
-    if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
-    showAnswer(answer, out, "AI เรียก MCP tools");
-    history.push({ role: "user", text: question }, { role: "assistant", text: out.answer });
-  } catch (err) {
-    answer.className = "msg-a error";
-    answer.innerHTML = `<div class="text">${escapeHtml(err.message)}</div>`;
+    if (await ai.isKeyword(question)) return await unlockAi(question);
+    if (!ai.active) return answerOffline(bubble("msg-a", ""), question);
+
+    const el = bubble("msg-a", `<div class="text thinking">AI กำลังวิเคราะห์ข้อมูล</div>`);
+    const r = await ai.ask("/api/ask", { question, history });
+    if (r.ok) {
+      showAnswer(el, r.data, "AI เรียก MCP tools", `${modelName(r.data.model || ai.model)} · ${remainingText(r.data.quota)}`);
+      history.push({ role: "user", text: question }, { role: "assistant", text: r.data.answer });
+    } else if (r.full) {
+      history.length = 0;
+      answerOffline(el, question, r.error);
+    } else {
+      el.className = "msg-a error";
+      el.innerHTML = `<div class="text">${escapeHtml(r.error)}</div>`;
+    }
   } finally {
-    $("askBtn").disabled = false;
+    busy(false);
   }
 });

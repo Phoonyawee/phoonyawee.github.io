@@ -5,6 +5,8 @@ import {
 } from "./lib/opd-stats.js";
 import { generateSample, SAMPLE_AS_OF } from "./lib/sample-data.js";
 import { chartCard, destroyIn, registerEntities } from "./charts.js";
+import { answerOpd, OPD_EXAMPLES } from "./lib/opd-assistant.js";
+import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -364,3 +366,99 @@ $("fileCsv").addEventListener("change", async (e) => {
 refreshClinicFilter();
 render();
 document.fonts?.ready.then(() => { if (state.visits.length) render(); }); // ให้ตัวอักษรในกราฟใช้ฟอนต์เดียวกับหน้า
+
+// ---------- แชทถามข้อมูล ----------
+// ปกติตอบแบบออฟไลน์ (สคริปต์ในเบราว์เซอร์) พิมพ์คีย์เวิร์ดเพื่อสลับเป็น AI จริง: backend -> Claude -> OPD MCP server
+// โหมด AI ส่งตารางคนไข้ (เลขคิว + เวลา ไม่มีชื่อ) ไปพร้อมคำถาม backend คำนวณแล้วทิ้ง ไม่เก็บ
+const CONFIG = window.AI_DASHBOARD_CONFIG || {};
+const chatHistory = [];
+const ai = createAiMode({ apiBase: CONFIG.apiBase, project: "opd", keywordHash: CONFIG.keywordHash, onChange: renderPill });
+
+function renderPill() {
+  const pill = $("aiStatus");
+  if (ai.active) {
+    pill.className = "pill on";
+    pill.innerHTML = `AI จริง · ${esc(modelName(ai.model))}${ai.status ? ` · ${remainingText(ai.status)}` : ""} <button type="button" class="pill-off" title="กลับไปโหมดออฟไลน์">ปิด</button>`;
+    pill.querySelector("button").onclick = () => { ai.lock(); chatHistory.length = 0; };
+  } else {
+    pill.className = "pill off";
+    pill.textContent = "โหมดออฟไลน์ · ไม่เสียค่า AI";
+  }
+}
+renderPill();
+ai.checkStatus();
+
+$("examples").innerHTML = OPD_EXAMPLES.map((q) => `<button type="button">${esc(q)}</button>`).join("");
+$("examples").addEventListener("click", (e) => {
+  if (e.target.tagName !== "BUTTON") return;
+  $("question").value = e.target.textContent;
+  $("askForm").requestSubmit();
+});
+
+const richText = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+function bubble(cls, html) {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.innerHTML = html;
+  $("conversation").append(el);
+  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  return el;
+}
+function showAnswer(el, out, stepsLabel, tag) {
+  el.className = "msg-a";
+  el.innerHTML = `${tag ? `<div class="mode-tag">${esc(tag)}</div>` : ""}<div class="text">${richText(out.answer)}</div>`;
+  if (out.charts?.length) {
+    const box = document.createElement("div");
+    box.className = "charts";
+    box.append(...out.charts.map(chartCard));
+    el.append(box);
+  }
+  if (out.steps?.length) {
+    const steps = out.steps.map((x) => `<li><b>${esc(x.tool)}</b> <code>${esc(JSON.stringify(x.input))}</code></li>`).join("");
+    el.insertAdjacentHTML("beforeend", `<details class="steps"><summary>${stepsLabel} ${out.steps.length} ครั้ง</summary><ol>${steps}</ol></details>`);
+  }
+}
+const OFFLINE_TAG = "ออฟไลน์ · ตอบด้วยสคริปต์จากข้อมูลบนหน้านี้ ไม่ได้เรียก AI";
+const answerOffline = (el, q, note) =>
+  showAnswer(el, answerOpd(q, state.visits, state.settings), "สคริปต์คำนวณ", note ? `${note} · ${OFFLINE_TAG}` : OFFLINE_TAG);
+const payload = () => ({
+  visits: state.visits.map(({ queue, clinic, type, right, lab, outcome, ...t }) => ({
+    queue, clinic, type, right, lab, outcome, ...Object.fromEntries(TIME_FIELDS.map(([k]) => [k, t[k] ?? null])),
+  })),
+  settings: { asOf: state.settings.asOf, docStart: state.settings.docStart, total: state.settings.total, limits: state.settings.limits },
+});
+
+$("askForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("question").value.trim();
+  if (!q || $("askBtn").disabled) return;
+  bubble("msg-q", esc(q));
+  $("question").value = "";
+  $("askBtn").disabled = true;
+  try {
+    if (await ai.isKeyword(q)) {
+      const el = bubble("msg-a", `<div class="text thinking">กำลังเชื่อมต่อ AI (ถ้าเซิร์ฟเวอร์หลับอยู่ อาจใช้เวลาเกือบ 1 นาที)</div>`);
+      const r = await ai.unlock(q);
+      if (!r.ok) { el.className = "msg-a error"; el.innerHTML = `<div class="text">${esc(r.message)}</div>`; return; }
+      el.innerHTML = `<div class="text">เปิดโหมด AI จริงแล้ว: <strong>${esc(modelName(ai.model))}</strong> วิเคราะห์ผ่าน OPD MCP server
+${remainingText(ai.status)} (เดือนนี้เหลือ ${ai.status.month.limit - ai.status.month.used} ข้อ) ถามได้ทั้งเรื่องสาเหตุและคำแนะนำ</div>`;
+      return;
+    }
+    if (!ai.active) return answerOffline(bubble("msg-a", ""), q);
+
+    const el = bubble("msg-a", `<div class="text thinking">AI กำลังวิเคราะห์คิว</div>`);
+    const r = await ai.ask("/api/opd/ask", { question: q, history: chatHistory, ...payload() });
+    if (r.ok) {
+      showAnswer(el, r.data, "AI เรียก MCP tools", `${modelName(r.data.model || ai.model)} · ${remainingText(r.data.quota)}`);
+      chatHistory.push({ role: "user", text: q }, { role: "assistant", text: r.data.answer });
+    } else if (r.full) {
+      chatHistory.length = 0;
+      answerOffline(el, q, r.error);
+    } else {
+      el.className = "msg-a error";
+      el.innerHTML = `<div class="text">${esc(r.error)}</div>`;
+    }
+  } finally {
+    $("askBtn").disabled = false;
+  }
+});

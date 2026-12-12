@@ -3,9 +3,9 @@ export const projectsData = [
     id: 7,
     name: "OPD Flow Dashboard",
     description:
-      "A hospital outpatient dashboard: enter patient visits or load a simulated morning, then see waiting time per step, the bottleneck, peak hours, patients waiting past the standard, and auto-generated insights. All data stays in the browser and resets on refresh.",
-    tools: ["JavaScript", "Chart.js", "Data Visualization", "Healthcare"],
-    role: "Frontend Developer",
+      "A hospital outpatient dashboard: enter patient visits or load a simulated morning, then see waiting time per step, the bottleneck, peak hours, patients waiting past the standard, and auto-generated insights, plus a chat that analyzes the queue through an MCP server. Data stays in the browser and resets on refresh. Type \"ขอลอง demo api หน่อย\" in the chat to switch to the live Claude API (10 questions/day).",
+    tools: ["Claude API", "MCP", "JavaScript", "Chart.js", "Healthcare"],
+    role: "Full Stack Developer",
     code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/public/projects/opd-dashboard",
     demo: "/projects/opd-dashboard/",
     image: "/image/opd-dashboard.png",
@@ -14,7 +14,7 @@ export const projectsData = [
     id: 6,
     name: "AI Sales Dashboard",
     description:
-      "A sales dashboard you can question in Thai: Claude picks MCP tools to query 10,000+ sales records, then renders bar, line and pie charts from the real numbers, alongside filters and KPIs that run in the browser. The live demo runs a free scripted mode that answers in the browser without calling the AI.",
+      "A sales dashboard you can question in Thai: Claude picks MCP tools to query 10,000+ sales records, then renders bar, line and pie charts from the real numbers, alongside filters and KPIs that run in the browser. The chat answers offline by default; type \"ขอลอง demo api หน่อย\" in the chat to switch to the live Claude API (10 questions/day).",
     tools: ["Claude API", "MCP", "Node.js", "Chart.js"],
     role: "Full Stack Developer",
     code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/projects/ai-sales-dashboard",

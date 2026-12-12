@@ -1,35 +1,36 @@
 // ทดสอบวงจร AI โดยใช้ Claude จำลอง (ไม่ต้องมี API key) แต่ MCP server และ tools ทำงานจริง
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { runAgent, toClaudeTools, MODEL } from "../backend/agent.js";
+import { MODEL } from "../backend/agent.js";
+import { createSalesProject } from "../backend/sales.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-let mcp, tools, info;
+let sales, tools, info;
+// ถาม AI ด้วยโมเดลที่เลือก (ค่าเริ่มต้น = MODEL ของ backend)
+const runAgent = ({ client, question, history, model }) => sales.ask({ client, question, history, model });
 
 before(async () => {
-  mcp = new Client({ name: "test", version: "1.0.0" });
-  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(here, "../mcp-server/server.js")], stderr: "ignore" }));
-  tools = toClaudeTools((await mcp.listTools()).tools);
-  info = (await mcp.callTool({ name: "get_dataset_info", arguments: {} })).structuredContent;
+  sales = await createSalesProject({ stderr: "ignore" });
+  ({ tools, info } = sales);
 });
-after(() => mcp.close());
+after(() => sales.close());
 
 // Claude จำลอง: ตอบตามบทที่เตรียมไว้ทีละรอบ และเก็บ request ที่ได้รับไว้ตรวจ
 function fakeClient(script) {
   const requests = [];
-  return {
-    requests,
-    beta: { messages: { create: async (req) => {
-      requests.push(structuredClone(req));
-      const next = script.shift();
-      if (!next) throw new Error("ไม่มีบทตอบเหลือแล้ว");
-      return { usage: { input_tokens: 100, output_tokens: 20 }, ...next };
-    } } },
+  const create = (endpoint) => async (req) => {
+    requests.push(structuredClone(req));
+    client.endpoints.push(endpoint);
+    const next = script.shift();
+    if (!next) throw new Error("ไม่มีบทตอบเหลือแล้ว");
+    return { usage: { input_tokens: 100, output_tokens: 20 }, ...next };
   };
+  const client = {
+    requests,
+    endpoints: [],
+    messages: { create: create("messages") },
+    beta: { messages: { create: create("beta") } },
+  };
+  return client;
 }
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
 
@@ -52,7 +53,7 @@ test("วงจรถาม-ตอบ: query -> render_chart -> คำตอบ"
     },
     { stop_reason: "end_turn", content: [{ type: "text", text: "สาขากรุงเทพฯ (บางนา) ขายได้มากที่สุด" }] },
   ]);
-  const out = await runAgent({ client, mcp, tools, info, question: "ยอดขายรายเดือนแต่ละสาขา" });
+  const out = await runAgent({ client, question: "ยอดขายรายเดือนแต่ละสาขา" });
 
   assert.equal(out.answer, "สาขากรุงเทพฯ (บางนา) ขายได้มากที่สุด");
   assert.equal(out.charts.length, 1, "pie ที่มีหลาย series ต้องถูกปฏิเสธ");
@@ -67,8 +68,10 @@ test("วงจรถาม-ตอบ: query -> render_chart -> คำตอบ"
 
   const [first, , third] = client.requests;
   assert.equal(first.model, MODEL);
-  assert.equal(first.fallbacks, "default");
-  assert.deepEqual(first.betas, ["server-side-fallback-2026-07-01"]);
+  assert.equal(MODEL, "claude-haiku-5-5");
+  assert.deepEqual(client.endpoints, ["messages", "messages", "messages"], "Haiku ไม่มี server-side fallback จึงใช้ endpoint ปกติ");
+  assert.equal(first.fallbacks, undefined);
+  assert.equal(first.output_config.effort, "medium");
   assert.ok(first.system.includes("กรุงเทพฯ (บางนา)"));
   // รอบที่ 3: thinking block ถูกส่งกลับไม่แก้ไข และผลของทั้งสอง tool อยู่ในข้อความเดียว
   const msgs = third.messages;
@@ -85,7 +88,7 @@ test("ค่าผิดจาก AI ได้ error กลับไปแก้
     { stop_reason: "tool_use", content: [toolUse("b", "query_sales", { filters: { branch: ["เชียงใหม่"] } })] },
     { stop_reason: "end_turn", content: [{ type: "text", text: "ไม่มีข้อมูลสาขาเชียงใหม่" }] },
   ]);
-  const out = await runAgent({ client, mcp, tools, info, question: "ยอดขายเชียงใหม่" });
+  const out = await runAgent({ client, question: "ยอดขายเชียงใหม่" });
   assert.equal(out.answer, "ไม่มีข้อมูลสาขาเชียงใหม่");
   const r1 = client.requests[1].messages.at(-1).content[0];
   const r2 = client.requests[2].messages.at(-1).content[0];
@@ -98,7 +101,7 @@ test("compare_to_target ผ่าน render_chart", async () => {
     { stop_reason: "tool_use", content: [toolUse("c", "render_chart", { chart_type: "bar", title: "ยอดขายเทียบเป้าตามสาขา", source: "compare_to_target", params: { group_by: "branch" } })] },
     { stop_reason: "end_turn", content: [{ type: "text", text: "ทุกสาขาทำได้เกินเป้า" }] },
   ]);
-  const out = await runAgent({ client, mcp, tools, info, question: "เทียบเป้า" });
+  const out = await runAgent({ client, question: "เทียบเป้า" });
   assert.deepEqual(out.charts[0].series.map((s) => s.name), ["ยอดขายจริง", "เป้ายอดขาย"]);
   assert.deepEqual(out.charts[0].series[1].values, [23610000, 19490000, 13160000, 29030000]);
 });
@@ -106,7 +109,7 @@ test("compare_to_target ผ่าน render_chart", async () => {
 test("refusal และประวัติการคุย", async () => {
   const client = fakeClient([{ stop_reason: "refusal", content: [] }]);
   const out = await runAgent({
-    client, mcp, tools, info, question: "แล้วเดือนหน้าล่ะ",
+    client, question: "แล้วเดือนหน้าล่ะ",
     history: [{ role: "user", text: "ยอดขายรวม" }, { role: "assistant", text: "86 ล้านบาท" }],
   });
   assert.match(out.answer, /ตอบไม่ได้/);
@@ -126,7 +129,10 @@ test("fallback กลางคำตอบ: ตัด thinking/tool_use ก่�
     },
     { stop_reason: "end_turn", content: [{ type: "text", text: "ok" }] },
   ]);
-  await runAgent({ client, mcp, tools, info, question: "มีข้อมูลอะไรบ้าง" });
+  await runAgent({ client, question: "มีข้อมูลอะไรบ้าง", model: "claude-opus-5-5" });
+  assert.deepEqual(client.endpoints, ["beta", "beta"]);
+  assert.equal(client.requests[0].fallbacks, "default");
+  assert.deepEqual(client.requests[0].betas, ["server-side-fallback-2026-07-01"]);
   const echoed = client.requests[1].messages[1].content.map((b) => b.type);
   assert.deepEqual(echoed, ["fallback", "thinking", "tool_use"]);
 });
