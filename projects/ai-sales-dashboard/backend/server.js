@@ -1,4 +1,4 @@
-// Backend ตัวเดียวสำหรับสองโปรเจกต์ (AI Sales Dashboard + OPD Flow Dashboard)
+// Backend ตัวเดียวสำหรับสามโปรเจกต์ (AI Sales Dashboard + OPD Flow Dashboard + AI Invoice Matching)
 // Express = MCP Client + ตัวเรียก Claude API + โควตา + เสิร์ฟหน้า dashboard ตอนรันในเครื่อง
 import express from "express";
 import path from "node:path";
@@ -8,6 +8,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { MODEL } from "./agent.js";
 import { createSalesProject } from "./sales.js";
 import { parseOpdPayload, askOpd } from "./opd.js";
+import { parseExtractPayload, parseEmailPayload, extractInvoice, draftEmail, UserFacingError } from "./invoice.js";
 import { createQuota, storeFromEnv } from "./quota.js";
 import { normalizeKeyword } from "../../../public/projects/ai-sales-dashboard/lib/ai-mode.js";
 
@@ -16,7 +17,8 @@ const PUBLIC = path.resolve(here, "../../../public/projects");
 const PORT = Number(process.env.PORT) || 3000;
 // เว็บที่อนุญาตให้เรียก API ข้ามโดเมน (หน้า GitHub Pages) คั่นด้วย ,
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "https://phoonyawee.github.io").split(",").map((s) => s.trim());
-const PROJECTS = ["sales", "opd"];
+const PROJECTS = ["sales", "opd", "invoice"];
+const BAD_PROJECT = "project ต้องเป็น sales, opd หรือ invoice";
 
 // 1) MCP ของยอดขาย (process แยกผ่าน stdio) ส่วน OPD สร้างใหม่ทุกคำถาม
 const sales = await createSalesProject();
@@ -58,6 +60,7 @@ app.use("/api", (req, res, next) => {
 });
 const small = express.json({ limit: "32kb" });
 const large = express.json({ limit: "600kb" }); // OPD ส่งตารางคนไข้มาด้วย
+const upload = express.json({ limit: "7mb" }); // ไฟล์ใบแจ้งหนี้ (base64) ไม่เกิน 5 MB
 
 const projectOf = (req) => (PROJECTS.includes(req.query.project || req.body?.project) ? req.query.project || req.body.project : null);
 
@@ -65,7 +68,7 @@ app.get("/api/health", (req, res) => res.json({ ok: true, ai: aiEnabled, model: 
 
 app.get("/api/status", async (req, res) => {
   const project = projectOf(req);
-  if (!project) return res.status(400).json({ error: "project ต้องเป็น sales หรือ opd" });
+  if (!project) return res.status(400).json({ error: BAD_PROJECT });
   try {
     res.json({ ai: aiEnabled, model: aiEnabled ? MODEL : null, quota: aiEnabled ? await quota.status(project) : null });
   } catch (e) {
@@ -76,7 +79,7 @@ app.get("/api/status", async (req, res) => {
 
 app.post("/api/unlock", small, async (req, res) => {
   const project = projectOf(req);
-  if (!project) return res.status(400).json({ error: "project ต้องเป็น sales หรือ opd" });
+  if (!project) return res.status(400).json({ error: BAD_PROJECT });
   if (!aiEnabled) return res.status(503).json({ error: "backend นี้ยังไม่ได้เปิดโหมด AI", code: "ai_off" });
   if (!keywordOk(String(req.body?.keyword || ""))) return res.status(401).json({ error: "คีย์เวิร์ดไม่ถูกต้อง", code: "bad_key" });
   const status = await quota.status(project);
@@ -95,8 +98,8 @@ function readQuestion(req) {
   return { question, history };
 }
 
-/** ขั้นตอนร่วมของทุกโปรเจกต์: ตรวจคีย์เวิร์ด -> ตรวจคำถาม -> จองโควตา -> ถาม AI (error = คืนโควตา) */
-function askRoute(project, prepare, run) {
+/** ขั้นตอนร่วมของทุกโปรเจกต์: ตรวจคีย์เวิร์ด -> ตรวจข้อมูล -> จองโควตา -> เรียก AI (error = คืนโควตา) */
+function aiRoute(project, prepare, run, summary = () => "") {
   return async (req, res) => {
     if (!aiEnabled) return res.status(503).json({ error: "backend นี้ยังไม่ได้เปิดโหมด AI", code: "ai_off" });
     let key = "";
@@ -104,7 +107,7 @@ function askRoute(project, prepare, run) {
     if (!keywordOk(key)) return res.status(401).json({ error: "ต้องเปิดโหมด AI ด้วยคีย์เวิร์ดก่อน", code: "bad_key" });
 
     let input;
-    try { input = { ...readQuestion(req), ...prepare(req) }; } catch (e) { return res.status(400).json({ error: e.message }); }
+    try { input = prepare(req); } catch (e) { return res.status(400).json({ error: e.message }); }
 
     let reserved;
     try { reserved = await quota.reserve(project); } catch (e) {
@@ -116,11 +119,12 @@ function askRoute(project, prepare, run) {
     try {
       const started = Date.now();
       const out = await run({ client, ...input });
-      console.log(`${project} ok ${Date.now() - started}ms steps=${out.steps.length} charts=${out.charts.length}`, out.usage);
+      console.log(`${project} ok ${Date.now() - started}ms ${summary(out)}`, out.usage);
       res.json({ ...out, quota: reserved.status });
     } catch (e) {
       await quota.refund(project).catch(() => {});
       const status = await quota.status(project).catch(() => null);
+      if (e instanceof UserFacingError) return res.status(e.status).json({ error: e.message, quota: status });
       if (e instanceof Anthropic.RateLimitError) return res.status(429).json({ error: "AI ไม่ว่างชั่วคราว ลองใหม่อีกครั้ง", quota: status });
       if (e instanceof Anthropic.AuthenticationError) {
         console.error("API key ไม่ถูกต้อง");
@@ -137,8 +141,13 @@ function askRoute(project, prepare, run) {
   };
 }
 
+const askRoute = (project, prepare, run) =>
+  aiRoute(project, (req) => ({ ...readQuestion(req), ...prepare(req) }), run, (out) => `steps=${out.steps.length} charts=${out.charts.length}`);
+
 app.post("/api/ask", small, askRoute("sales", () => ({}), (o) => sales.ask(o)));
 app.post("/api/opd/ask", large, askRoute("opd", (req) => ({ data: parseOpdPayload(req.body) }), (o) => askOpd(o)));
+app.post("/api/invoice/extract", upload, aiRoute("invoice", (req) => parseExtractPayload(req.body), (o) => extractInvoice(o), (out) => `extract lines=${out.extracted.lines.length}`));
+app.post("/api/invoice/email", small, aiRoute("invoice", (req) => parseEmailPayload(req.body), (o) => draftEmail(o), () => "email"));
 app.use("/api", (err, req, res, next) => {
   if (err?.type === "entity.too.large") return res.status(413).json({ error: "ข้อมูลที่ส่งมาใหญ่เกินไป" });
   next(err);
@@ -146,6 +155,7 @@ app.use("/api", (err, req, res, next) => {
 
 // 4) เสิร์ฟหน้า dashboard (ไฟล์เดียวกับบน GitHub Pages) สำหรับรันในเครื่อง
 app.use("/opd", express.static(path.join(PUBLIC, "opd-dashboard")));
+app.use("/invoice", express.static(path.join(PUBLIC, "invoice-matching")));
 app.use(express.static(path.join(PUBLIC, "ai-sales-dashboard")));
 
-app.listen(PORT, () => console.log(`AI Sales Dashboard: http://localhost:${PORT}  ·  OPD: http://localhost:${PORT}/opd/`));
+app.listen(PORT, () => console.log(`AI Sales Dashboard: http://localhost:${PORT}  ·  OPD: http://localhost:${PORT}/opd/  ·  Invoice: http://localhost:${PORT}/invoice/`));

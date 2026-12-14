@@ -1,0 +1,77 @@
+// AI Invoice Matching (โหมด AI): ให้ Claude อ่านใบแจ้งหนี้จาก PDF/รูป และร่างอีเมลถึงผู้ขาย
+// การตรวจจับคู่ (3-way matching) ยังทำในเบราว์เซอร์ด้วย lib/match.js เหมือนโหมดออฟไลน์ AI ทำแค่ "อ่าน" และ "เขียน"
+import { MODEL, createMessage } from "./agent.js";
+import {
+  MAX_FILE_BYTES, MEDIA_TYPES, EXTRACT_SCHEMA, EXTRACT_SYSTEM, EXTRACT_PROMPT, EMAIL_SCHEMA, EMAIL_SYSTEM,
+  normalizeExtraction, checkEmailPayload,
+} from "../../../public/projects/invoice-matching/lib/extract.js";
+
+/** ข้อผิดพลาดที่แสดงให้ผู้ใช้เห็นได้ตรงๆ (server คืนโควตาให้) */
+export class UserFacingError extends Error {
+  constructor(message, status = 422) { super(message); this.status = status; }
+}
+
+/** ตรวจไฟล์ที่ส่งมา: ชนิด ขนาด และหัวไฟล์ต้องตรงกับชนิดที่บอก */
+export function checkFilePayload(file) {
+  const mediaType = String(file?.mediaType || "");
+  const data = typeof file?.data === "string" ? file.data : "";
+  if (!MEDIA_TYPES.includes(mediaType)) throw new Error("รองรับเฉพาะ PDF, JPG, PNG, WEBP");
+  if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error("ข้อมูลไฟล์ไม่ถูกต้อง");
+  const bytes = Math.floor((data.length * 3) / 4) - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+  if (bytes > MAX_FILE_BYTES) throw new Error("ไฟล์ใหญ่เกิน 5 MB");
+  const head = Buffer.from(data.slice(0, 16), "base64");
+  const ok = {
+    "application/pdf": head.subarray(0, 4).toString("latin1") === "%PDF",
+    "image/jpeg": head[0] === 0xff && head[1] === 0xd8,
+    "image/png": head.subarray(0, 4).toString("hex") === "89504e47",
+    "image/webp": head.subarray(0, 4).toString("latin1") === "RIFF" && head.subarray(8, 12).toString("latin1") === "WEBP",
+  }[mediaType];
+  if (!ok) throw new Error("ชนิดไฟล์ไม่ตรงกับเนื้อไฟล์");
+  return { mediaType, data, bytes };
+}
+
+export const parseExtractPayload = (body) => ({ file: checkFilePayload(body?.file) });
+export const parseEmailPayload = (body) => ({ email: checkEmailPayload(body) });
+
+function readJson(response) {
+  if (response.stop_reason === "refusal") throw new UserFacingError("AI ไม่อ่านเอกสารนี้ ลองไฟล์อื่น หรือกรอกข้อมูลเอง");
+  if (response.stop_reason === "max_tokens") throw new UserFacingError("เอกสารยาวเกินกว่าที่โหมดสาธิตอ่านได้");
+  const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  try { return JSON.parse(text); } catch { throw new UserFacingError("AI ตอบกลับในรูปแบบที่อ่านไม่ได้ ลองใหม่อีกครั้ง", 502); }
+}
+
+/** อ่านใบแจ้งหนี้ 1 ไฟล์ด้วย structured outputs */
+export async function extractInvoice({ client, file, model = MODEL }) {
+  const source = { type: "base64", media_type: file.mediaType, data: file.data };
+  const block = file.mediaType === "application/pdf" ? { type: "document", source } : { type: "image", source };
+  const response = await createMessage(client, model, {
+    max_tokens: 4000,
+    system: EXTRACT_SYSTEM,
+    output_config: { effort: "low", format: { type: "json_schema", schema: EXTRACT_SCHEMA } },
+    messages: [{ role: "user", content: [block, { type: "text", text: EXTRACT_PROMPT }] }],
+  });
+  const out = normalizeExtraction(readJson(response));
+  if (!out.isInvoice) throw new UserFacingError("AI ดูแล้วเอกสารนี้ไม่ใช่ใบแจ้งหนี้");
+  return { ...out, model: response.model || model, usage: response.usage };
+}
+
+/** ร่างอีเมลถึงผู้ขายจากประเด็นที่ระบบตรวจพบ */
+export async function draftEmail({ client, email, model = MODEL }) {
+  const facts = [
+    `ผู้ขาย: ${email.vendorName || "-"}`,
+    `ผู้ซื้อ (บริษัทเรา): ${email.buyerName || "-"}`,
+    `ใบแจ้งหนี้เลขที่: ${email.invoiceNo || "-"} ลงวันที่ ${email.date || "-"} อ้างอิง ${email.poNo || "-"}`,
+    "ประเด็นที่ตรวจพบ:",
+    ...email.issues.map((i, n) => `${n + 1}. ${i.title}${i.detail ? ` — ${i.detail}` : ""}${i.action ? ` (สิ่งที่ขอ: ${i.action})` : ""}`),
+  ].join("\n");
+  const response = await createMessage(client, model, {
+    max_tokens: 2000,
+    system: EMAIL_SYSTEM,
+    output_config: { effort: "low", format: { type: "json_schema", schema: EMAIL_SCHEMA } },
+    messages: [{ role: "user", content: `<ข้อมูล>\n${facts}\n</ข้อมูล>\nเขียนหัวเรื่องและเนื้อหาอีเมล` }],
+  });
+  const r = readJson(response);
+  const subject = String(r.subject || "").trim().slice(0, 200), body = String(r.body || "").trim().slice(0, 6000);
+  if (!subject || !body) throw new UserFacingError("AI ร่างอีเมลไม่สำเร็จ ลองใหม่อีกครั้ง", 502);
+  return { subject, body, model: response.model || model, usage: response.usage };
+}

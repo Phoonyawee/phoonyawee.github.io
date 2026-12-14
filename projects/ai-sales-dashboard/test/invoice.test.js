@@ -176,3 +176,109 @@ test("รายงาน: นับประเด็นครั้งเดี
   assert.equal(d.heldByVendor.reduce((s, x) => s + x[1], 0), d.held);
   assert.equal(d.log[0].action, "อนุมัติ");
 });
+
+// ---------- เฟส 3: โหมด AI (ใช้ client ปลอม ไม่เรียก API จริง) ----------
+import { readFileSync } from "node:fs";
+import { normalizeExtraction, normalizeDate, checkEmailPayload, EXTRACT_SCHEMA } from "../../../public/projects/invoice-matching/lib/extract.js";
+import { checkFilePayload, extractInvoice, draftEmail, UserFacingError } from "../backend/invoice.js";
+
+const fakeClient = (reply, stop = "end_turn") => {
+  const calls = [];
+  return {
+    calls,
+    messages: { create: async (body) => { calls.push(body); return { model: body.model, stop_reason: stop, content: [{ type: "text", text: JSON.stringify(reply) }], usage: { input_tokens: 1, output_tokens: 1 } }; } },
+    beta: { messages: { create: async (body) => { calls.push(body); return { model: body.model, stop_reason: stop, content: [{ type: "text", text: JSON.stringify(reply) }], usage: {} }; } } },
+  };
+};
+const samplePdf = readFileSync(new URL("../../../public/projects/invoice-matching/samples/inv-03.pdf", import.meta.url));
+const sampleJpg = readFileSync(new URL("../../../public/projects/invoice-matching/samples/inv-10.jpg", import.meta.url));
+
+test("schema ของ structured outputs: ทุก object ปิด additionalProperties และ required ครบ", () => {
+  const walk = (s) => {
+    if (s?.type === "object") {
+      assert.equal(s.additionalProperties, false);
+      assert.deepEqual([...s.required].sort(), Object.keys(s.properties).sort());
+      Object.values(s.properties).forEach(walk);
+    }
+    if (s?.type === "array") walk(s.items);
+  };
+  walk(EXTRACT_SCHEMA);
+});
+
+test("ทำความสะอาดผลที่ AI อ่าน: วันที่ พ.ศ., ตัวเลขมีจุลภาค, เลขภาษีมีขีด, PO ตัวเล็ก", () => {
+  assert.equal(normalizeDate("2569-11-12"), "2026-11-12");
+  assert.equal(normalizeDate("12/11/2569"), "2026-11-12");
+  assert.equal(normalizeDate("2026-13-01"), "");
+  const out = normalizeExtraction({
+    is_invoice: true, vendorName: " บริษัท ก ", vendorTaxId: "0-9955-00077-88-2", invoiceNo: "CT69-0412", date: "2569-11-12", poNo: "po-2569-0103",
+    lines: [{ description: "สายไฟ", unit: "ม้วน", qty: "5", unitPrice: "1,950.00", amount: 9750 }, { description: "", unit: null, qty: null, unitPrice: null, amount: null }],
+    subtotal: "13,950.00", vat: 976.5, total: null, uncertain: ["vendorTaxId"],
+  });
+  assert.deepEqual(out.extracted, {
+    vendorName: "บริษัท ก", vendorTaxId: "0995500077882", invoiceNo: "CT69-0412", date: "2026-11-12", poNo: "PO-2569-0103",
+    lines: [{ description: "สายไฟ", unit: "ม้วน", qty: 5, unitPrice: 1950, amount: 9750 }], subtotal: 13950, vat: 976.5, total: null,
+  });
+  assert.deepEqual(out.uncertain, ["vendorTaxId"]);
+  assert.equal(normalizeExtraction(null).extracted.lines.length, 0);
+});
+
+test("ตรวจไฟล์ก่อนส่ง AI: ชนิด ขนาด และหัวไฟล์ต้องตรงกัน", () => {
+  assert.equal(checkFilePayload({ mediaType: "application/pdf", data: samplePdf.toString("base64") }).bytes, samplePdf.length);
+  assert.ok(checkFilePayload({ mediaType: "image/jpeg", data: sampleJpg.toString("base64") }));
+  assert.throws(() => checkFilePayload({ mediaType: "image/png", data: samplePdf.toString("base64") }), /ไม่ตรง/);
+  assert.throws(() => checkFilePayload({ mediaType: "text/html", data: "PGh0bWw+" }), /รองรับเฉพาะ/);
+  assert.throws(() => checkFilePayload({ mediaType: "application/pdf", data: "not base64!" }), /ไม่ถูกต้อง/);
+  assert.throws(() => checkFilePayload({ mediaType: "application/pdf", data: Buffer.alloc(5 * 1024 * 1024 + 10).toString("base64") }), /5 MB/);
+});
+
+test("อ่านใบแจ้งหนี้ด้วย AI: ส่ง PDF เป็น document, รูปเป็น image, ขอ JSON ตาม schema", async () => {
+  const doc = SAMPLE_INVOICES[2].doc;
+  const client = fakeClient({ is_invoice: true, ...doc, date: "2569-11-12", uncertain: [] });
+  const pdf = checkFilePayload({ mediaType: "application/pdf", data: samplePdf.toString("base64") });
+  const r = await extractInvoice({ client, file: pdf, model: "claude-haiku-5-5" });
+  const body = client.calls[0];
+  assert.equal(body.model, "claude-haiku-5-5");
+  assert.equal(body.messages[0].content[0].type, "document");
+  assert.equal(body.output_config.format.type, "json_schema");
+  assert.equal(body.output_config.effort, "low");
+  assert.equal(r.extracted.date, "2026-11-12");
+  // ผลที่ AI อ่านเข้าเครื่องตรวจเดิมได้เลย และเจอราคาสูงกว่า PO เหมือนโหมดออฟไลน์
+  assert.equal(matchInvoice(r.extracted, master).status, "mismatch");
+
+  const c2 = fakeClient({ is_invoice: true, ...SAMPLE_INVOICES[9].doc, uncertain: ["vendorTaxId"] });
+  await extractInvoice({ client: c2, file: checkFilePayload({ mediaType: "image/jpeg", data: sampleJpg.toString("base64") }), model: "claude-haiku-5-5" });
+  assert.equal(c2.calls[0].messages[0].content[0].type, "image");
+});
+
+test("AI: ไม่ใช่ใบแจ้งหนี้ / ปฏิเสธ / ตอบไม่ใช่ JSON = ข้อความที่ผู้ใช้อ่านเข้าใจ", async () => {
+  const pdf = checkFilePayload({ mediaType: "application/pdf", data: samplePdf.toString("base64") });
+  await assert.rejects(extractInvoice({ client: fakeClient({ is_invoice: false, lines: [] }), file: pdf, model: "claude-haiku-5-5" }), (e) => e instanceof UserFacingError && /ไม่ใช่ใบแจ้งหนี้/.test(e.message));
+  await assert.rejects(extractInvoice({ client: fakeClient({}, "refusal"), file: pdf, model: "claude-haiku-5-5" }), UserFacingError);
+  const bad = { messages: { create: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "ไม่ใช่ json" }] }) } };
+  await assert.rejects(extractInvoice({ client: bad, file: pdf, model: "claude-haiku-5-5" }), (e) => e.status === 502);
+});
+
+test("AI ร่างอีเมล: ส่งประเด็นจากระบบตรวจ และต้องมีประเด็นอย่างน้อยหนึ่งข้อ", async () => {
+  const st = sampleState();
+  const d = emailDraft(evaluate(st).find((i) => i.id === "INV-03"), st.master);
+  const email = checkEmailPayload({ vendorName: "ช่างทอง", invoiceNo: "CT69-0412", date: "12/11/2569", poNo: "PO-2569-0103", buyerName: "นพเก้า", issues: d.issueList });
+  assert.equal(email.issues[0].action, "ออกใบลดหนี้ หรือใบแจ้งหนี้ฉบับใหม่ตามราคาในใบสั่งซื้อ");
+  const client = fakeClient({ subject: "ขอให้ตรวจสอบใบแจ้งหนี้", body: "เรียน ฝ่ายบัญชี ..." });
+  const r = await draftEmail({ client, email, model: "claude-haiku-5-5" });
+  assert.equal(r.subject, "ขอให้ตรวจสอบใบแจ้งหนี้");
+  assert.match(client.calls[0].messages[0].content, /1,950\.00 เทียบ PO 1,850\.00/);
+  assert.throws(() => checkEmailPayload({ issues: [] }), /ไม่มีประเด็น/);
+});
+
+test("AI อ่านซ้ำ: บันทึกในประวัติ และจำช่องที่ไม่แน่ใจ", () => {
+  const st = sampleState();
+  const it = st.invoices.find((i) => i.id === "INV-10");
+  updateExtracted(st, "INV-10", { ...it.extracted, vendorTaxId: "0995500077882" }, { action: "อ่านด้วย AI (Claude Haiku 5.5)", uncertain: [] });
+  assert.equal(it.log.at(-1).action, "อ่านด้วย AI (Claude Haiku 5.5)");
+  updateExtracted(st, "INV-10", { ...it.extracted }, { action: "อ่านด้วย AI (Claude Haiku 5.5)", uncertain: ["date"] });
+  assert.equal(it.log.at(-1).note, "ข้อมูลตรงกับที่มีอยู่");
+  assert.deepEqual(it.uncertain, ["date"]);
+  const up = addUpload(st, { name: "x.pdf", extracted: it.extracted, uncertain: ["total"], note: "อ่านด้วย AI" });
+  assert.deepEqual(up.uncertain, ["total"]);
+  assert.equal(up.log[0].note, "อ่านด้วย AI");
+});

@@ -150,9 +150,12 @@ export function reopen(state, id, at) {
   return inv;
 }
 
-const FIELD_NAMES = { vendorName: "ชื่อผู้ขาย", vendorTaxId: "เลขผู้เสียภาษี", invoiceNo: "เลขที่", date: "วันที่", poNo: "เลขที่ PO", subtotal: "ยอดก่อน VAT", vat: "VAT", total: "ยอดสุทธิ" };
-/** แก้ข้อมูลที่อ่านได้ บันทึกว่าแก้อะไรจากอะไรเป็นอะไร (ใบที่อนุมัติแล้วกลับเป็นรอตรวจ) */
-export function updateExtracted(state, id, next, at) {
+export const FIELD_NAMES = { vendorName: "ชื่อผู้ขาย", vendorTaxId: "เลขผู้เสียภาษี", invoiceNo: "เลขที่", date: "วันที่", poNo: "เลขที่ PO", subtotal: "ยอดก่อน VAT", vat: "VAT", total: "ยอดสุทธิ" };
+/**
+ * แก้ข้อมูลที่อ่านได้ บันทึกว่าแก้อะไรจากอะไรเป็นอะไร (ใบที่อนุมัติแล้วกลับเป็นรอตรวจ)
+ * action: ชื่อการกระทำในประวัติ เช่น "อ่านด้วย AI" (บันทึกแม้ข้อมูลไม่เปลี่ยน)
+ */
+export function updateExtracted(state, id, next, { at, action = null, uncertain } = {}) {
   const inv = find(state, id);
   const prev = inv.extracted;
   const changes = [];
@@ -160,24 +163,29 @@ export function updateExtracted(state, id, next, at) {
     if (String(prev[k] ?? "") !== String(next[k] ?? "")) changes.push(`${name}: ${prev[k] === "" || prev[k] == null ? "–" : prev[k]} → ${next[k] === "" || next[k] == null ? "–" : next[k]}`);
   }
   if (JSON.stringify(prev.lines) !== JSON.stringify(next.lines)) changes.push(`รายการสินค้า (${next.lines.length} รายการ)`);
-  if (!changes.length) return inv;
+  if (uncertain) inv.uncertain = uncertain;
+  else if (changes.length) inv.uncertain = (inv.uncertain || []).filter((f) => String(prev[f] ?? "") === String(next[f] ?? ""));
+  if (!changes.length) {
+    if (action) logTo(inv, action, "ข้อมูลตรงกับที่มีอยู่", at);
+    return inv;
+  }
   inv.extracted = structuredClone(next);
   if (inv.state === "approved") { inv.state = "pending"; inv.approvedRecord = null; }
-  logTo(inv, "แก้ไขข้อมูล", changes.join(" · "), at);
+  logTo(inv, action || "แก้ไขข้อมูล", changes.join(" · "), at);
   return inv;
 }
 
 /** เพิ่มใบแจ้งหนี้จากไฟล์ที่อัปโหลด ถ้าเป็นไฟล์ตัวอย่างที่ระบบรู้จัก ใช้ข้อมูลที่อ่านไว้ */
-export function addUpload(state, { name, fileUrl = null, extracted = null }, at) {
+export function addUpload(state, { name, fileUrl = null, extracted = null, note = "", uncertain = [] }, at) {
   const known = SAMPLE_INVOICES.find((s) => s.file.toLowerCase() === String(name).toLowerCase());
   state.seq += 1;
   const id = `INV-${pad(state.seq)}`;
   const inv = {
     id, file: name, fileUrl, case: known ? known.case : "", photo: /\.(jpe?g|png|webp)$/i.test(name), source: "upload",
     extracted: structuredClone(extracted ?? known?.extracted ?? blankExtracted()), state: "pending", note: "", approvedRecord: null,
-    log: [],
+    uncertain: [...uncertain], log: [],
   };
-  logTo(inv, "อัปโหลด", extracted ? "อ่านข้อมูลแล้ว" : known ? "ไฟล์ตัวอย่างที่ระบบรู้จัก ใช้ข้อมูลที่อ่านไว้" : "รอกรอกข้อมูลจากเอกสาร", at);
+  logTo(inv, "อัปโหลด", note || (extracted ? "อ่านข้อมูลแล้ว" : known ? "ไฟล์ตัวอย่างที่ระบบรู้จัก ใช้ข้อมูลที่อ่านไว้" : "รอกรอกข้อมูลจากเอกสาร"), at);
   state.invoices.push(inv);
   return inv;
 }
@@ -238,6 +246,8 @@ export function emailDraft(item, master) {
     subject: `ขอให้ตรวจสอบใบแจ้งหนี้${ex.invoiceNo ? ` เลขที่ ${ex.invoiceNo}` : ""}`,
     body,
     issues: issues.length,
+    // สำหรับให้ AI ร่าง: ประเด็น + สิ่งที่ขอให้ผู้ขายทำ
+    issueList: issues.map((c) => ({ title: c.title, detail: c.detail, action: VENDOR_ACTIONS[c.code] || "" })),
   };
 }
 

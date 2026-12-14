@@ -23,6 +23,7 @@
     <a href="#master" data-tab="master">ข้อมูลหลัก</a>
     <a href="#report" data-tab="report">รายงาน</a>
   </nav>
+  <button type="button" class="pill off" id="aiPill" aria-haspopup="dialog">โหมดออฟไลน์</button>
   <details class="menu">
     <summary class="btn ghost">ข้อมูล</summary>
     <div class="menu-list">
@@ -108,10 +109,7 @@
       </label>
       <input type="file" id="fileInput" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*" multiple hidden>
       <ul class="notes upload-result" id="uploadResult"></ul>
-      <div class="mode-note">
-        <span class="ico info">i</span>
-        <p><b>โหมดออฟไลน์:</b> ไฟล์ตัวอย่างด้านล่าง ระบบรู้จักและอ่านข้อมูลให้ทันที ไฟล์อื่นจะเข้าคิวเป็น “รอกรอกข้อมูล” ให้กรอกจากเอกสารเองในหน้ารายละเอียด</p>
-      </div>
+      <div class="mode-note" id="modeNote"></div>
     </section>
     <section class="card">
       <div class="card-head"><h2>เอกสารตัวอย่าง</h2><p class="hint">ดาวน์โหลดไปลองอัปโหลด หรือเปิดดู ข้อมูลสมมติทั้งหมด ไม่ใช่ใบกำกับภาษีจริง</p></div>
@@ -228,6 +226,7 @@
     <p class="form-error" id="emailError" role="alert"></p>
     <div class="row end">
       <button type="button" class="btn ghost" data-close>ยกเลิก</button>
+      <button type="button" class="btn ghost" id="btnAiEmail" hidden>ให้ AI ร่างใหม่</button>
       <button type="button" class="btn ghost" id="btnCopy">คัดลอกข้อความ</button>
       <button type="submit" class="btn">บันทึกว่าส่งกลับแล้ว</button>
     </div>
@@ -249,9 +248,31 @@
   </form>
 </dialog>
 
+<!-- โหมด AI -->
+<dialog id="aiDialog">
+  <form method="dialog" id="aiForm">
+    <h2>โหมด AI</h2>
+    <div id="aiOff">
+      <p class="hint">ให้ Claude อ่านใบแจ้งหนี้จาก PDF หรือรูปถ่ายแล้วกรอกข้อมูลให้ และร่างอีเมลถึงผู้ขาย ใช้ได้วันละ 10 ครั้ง (นับทุกเอกสารที่อ่านและทุกอีเมลที่ร่าง)</p>
+      <label class="wide">คีย์เวิร์ด <input name="keyword" autocomplete="off" placeholder="พิมพ์คีย์เวิร์ดเพื่อเปิดโหมด AI"></label>
+    </div>
+    <div id="aiOn" hidden>
+      <p id="aiOnText"></p>
+      <p class="hint">ไฟล์ที่ให้ AI อ่านจะถูกส่งไปที่ backend และ Claude API เพื่ออ่านเท่านั้น ไม่ได้เก็บไว้</p>
+    </div>
+    <p class="form-error" id="aiError" role="alert"></p>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close>ปิด</button>
+      <button type="button" class="btn ghost" id="btnAiOff" hidden>กลับเป็นออฟไลน์</button>
+      <button type="submit" class="btn" id="btnAiOn">เปิดโหมด AI</button>
+    </div>
+  </form>
+</dialog>
+
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="vendor/chart.umd.min.js"></script>
+<script src="config.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

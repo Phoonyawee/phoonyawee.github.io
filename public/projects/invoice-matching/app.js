@@ -5,9 +5,11 @@ import { formatTaxId, isValidTaxId, digitsOnly } from "./lib/tax-id.js";
 import { SAMPLE_INVOICES } from "./lib/sample-data.js";
 import {
   STATES, sampleState, evaluate, mainProblem, sortQueue, approve, hold, returnToVendor, reopen,
-  updateExtracted, addUpload, removeInvoice, addReceipt, poLineStatus, emailDraft, reportData, approvedList, blankExtracted,
+  updateExtracted, addUpload, removeInvoice, addReceipt, poLineStatus, emailDraft, reportData, approvedList, blankExtracted, FIELD_NAMES,
 } from "./lib/workflow.js";
 import { chartCard, destroyIn } from "./charts.js";
+import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
+import { MAX_FILE_BYTES, MEDIA_TYPES } from "./lib/extract.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -255,6 +257,9 @@ function renderDetail(it, items) {
     actions = `<button type="button" class="btn ghost" data-act="reopen">เปิดตรวจใหม่</button>`;
   }
   if (canReceive && !blank) actions += `<button type="button" class="btn ghost" data-act="receive">บันทึกรับสินค้า ${esc(po.no)}</button>`;
+  if (ai.active) actions += `<button type="button" class="btn ghost" data-act="airead">ให้ AI อ่านเอกสารนี้</button>`;
+  const fieldLabel = (f) => FIELD_NAMES[f] || (f === "lines" ? "รายการสินค้า" : f);
+  const unsure = (it.uncertain || []).length ? `<div class="note-line">${ico("warning")} AI อ่านช่องเหล่านี้ไม่ชัด ตรวจกับเอกสาร: ${esc(it.uncertain.map(fieldLabel).join(", "))}</div>` : "";
   const head = blank
     ? `<span class="big">${ico("info")}รอกรอกข้อมูล</span><span class="case">ยังไม่ได้อ่านข้อมูลจากเอกสารนี้</span>`
     : `<span class="big">${ico(STATUS[r.status].level)}${STATUS[r.status].label}</span>${it.case ? `<span class="case">เคสตัวอย่าง: ${esc(it.case)}</span>` : ""}`;
@@ -264,7 +269,7 @@ function renderDetail(it, items) {
     ${blank ? `<p class="hint">โหมดออฟไลน์อ่านเอกสารอัตโนมัติไม่ได้ กด “กรอกข้อมูลจากเอกสาร” แล้วพิมพ์ตามเอกสารด้านซ้าย ระบบจะตรวจให้ทันที</p>`
       : checks.length ? `<ul class="notes">${checks.map((c) => `<li>${ico(LEVEL[c.level])}<div><div class="title">${esc(c.title)}</div>${c.detail ? `<div class="detail">${esc(c.detail)}</div>` : ""}</div></li>`).join("")}</ul>`
       : `<p>ตรงกับ ${esc(r.po?.no)} และใบรับสินค้าทุกรายการ ราคา จำนวน และ VAT ถูกต้อง</p>`}
-    ${it.note ? `<div class="note-line">หมายเหตุ: ${esc(it.note)}</div>` : ""}
+    ${it.note ? `<div class="note-line">หมายเหตุ: ${esc(it.note)}</div>` : ""}${unsure}
     <div class="actions">${actions}</div>`;
 
   // ข้อมูลที่อ่านได้
@@ -326,6 +331,7 @@ $("#verdict").addEventListener("click", (e) => {
   else if (act === "return") openEmail(it);
   else if (act === "edit") openEdit(it);
   else if (act === "receive") openReceipt(it.result.po.no);
+  else if (act === "airead") aiReread(it, b);
   else if (act === "remove") {
     if (!confirm(`ลบ ${it.id} (${it.file}) ออกจากคิว?`)) return;
     removeInvoice(state, it.id); idb.del(it.id).catch(() => {});
@@ -356,13 +362,31 @@ $("#noteForm").addEventListener("submit", (e) => {
 });
 
 // ---------- ฟอร์ม: ส่งกลับผู้ขาย ----------
+let emailIssues = null;
 function openEmail(it) {
   const d = emailDraft(it, state.master);
+  emailIssues = d.issueList;
+  $("#btnAiEmail").hidden = !ai.active || !d.issues;
   const f = $("#emailForm");
   f.to.value = d.to; f.subject.value = d.subject; f.body.value = d.body;
   $("#emailError").textContent = "";
   $("#emailDialog").showModal();
 }
+$("#btnAiEmail").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const it = current, ex = it.extracted;
+  btn.disabled = true; btn.classList.add("busy"); btn.textContent = "AI กำลังร่าง…";
+  $("#emailError").textContent = "";
+  const r = await ai.ask("/api/invoice/email", {
+    vendorName: it.result.vendor?.name || ex.vendorName, invoiceNo: ex.invoiceNo, date: thaiDate(ex.date), poNo: ex.poNo,
+    buyerName: state.master.buyer.name, issues: emailIssues,
+  });
+  btn.disabled = false; btn.classList.remove("busy"); btn.textContent = "ให้ AI ร่างใหม่";
+  if (!r.ok) { $("#emailError").textContent = `AI ร่างไม่สำเร็จ: ${r.error}`; btn.hidden = !ai.active; return; }
+  const f = $("#emailForm");
+  f.subject.value = r.data.subject; f.body.value = r.data.body;
+  toast(`${modelName(r.data.model)} ร่างอีเมลแล้ว · ${remainingText(ai.status)}`);
+});
 $("#btnCopy").addEventListener("click", async () => {
   const f = $("#emailForm");
   const text = `ถึง: ${f.to.value}\nเรื่อง: ${f.subject.value}\n\n${f.body.value}`;
@@ -469,6 +493,76 @@ $("#grForm").addEventListener("submit", (e) => {
 
 $$("dialog [data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
 
+// ---------- โหมด AI ----------
+const cfg = window.AI_DASHBOARD_CONFIG || {};
+let wasActive = null;
+const ai = createAiMode({ apiBase: cfg.apiBase, project: "invoice", keywordHash: cfg.keywordHash, onChange: () => {
+  updateAiUi();
+  if (wasActive !== null && wasActive !== ai.active) render();
+  wasActive = ai.active;
+} });
+const mediaTypeOf = (blob, name) => (MEDIA_TYPES.includes(blob.type) ? blob.type
+  : /\.pdf$/i.test(name) ? "application/pdf" : /\.png$/i.test(name) ? "image/png" : /\.webp$/i.test(name) ? "image/webp" : "image/jpeg");
+const toBase64 = (blob) => new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => res(String(r.result).split(",")[1] || "");
+  r.onerror = () => rej(r.error);
+  r.readAsDataURL(blob);
+});
+/** ส่งไฟล์ให้ AI อ่าน: คืน { ok, data: { extracted, uncertain, model } } หรือ { ok: false, error } */
+async function aiRead(blob, name) {
+  if (blob.size > MAX_FILE_BYTES) return { ok: false, error: "ไฟล์ใหญ่เกิน 5 MB" };
+  let data;
+  try { data = await toBase64(blob); } catch { return { ok: false, error: "อ่านไฟล์ในเบราว์เซอร์ไม่ได้" }; }
+  return ai.ask("/api/invoice/extract", { file: { name, mediaType: mediaTypeOf(blob, name), data } });
+}
+async function aiReread(it, btn) {
+  let blob = null;
+  try {
+    if (it.fileUrl) { const res = await fetch(it.fileUrl); if (res.ok) blob = await res.blob(); }
+    else blob = await idb.get(it.id);
+  } catch { /* ไม่มีไฟล์ */ }
+  if (!blob) { toast("ไม่มีไฟล์เอกสารในเบราว์เซอร์นี้"); return; }
+  btn.disabled = true; btn.classList.add("busy"); btn.textContent = "AI กำลังอ่าน…";
+  const r = await aiRead(blob, it.file);
+  if (!r.ok) { btn.disabled = false; btn.classList.remove("busy"); btn.textContent = "ให้ AI อ่านเอกสารนี้"; toast(`AI อ่านไม่สำเร็จ: ${r.error}`); render(); return; }
+  updateExtracted(state, it.id, { ...it.extracted, ...r.data.extracted }, { action: `อ่านด้วย AI (${modelName(r.data.model)})`, uncertain: r.data.uncertain });
+  const n = state.invoices.find((i) => i.id === it.id).log.at(-1);
+  commit(n.note === "ข้อมูลตรงกับที่มีอยู่" ? "AI อ่านได้ตรงกับข้อมูลเดิม" : "AI อ่านแล้ว ดูสิ่งที่เปลี่ยนในประวัติ");
+}
+function updateAiUi() {
+  const pill = $("#aiPill");
+  pill.className = `pill ${ai.active ? "on" : "off"}`;
+  pill.textContent = ai.active ? `AI · ${modelName(ai.model)}${ai.status ? ` · ${remainingText(ai.status)}` : ""}` : "โหมดออฟไลน์";
+  $("#modeNote").innerHTML = ai.active
+    ? `<span class="ico good">✓</span><div><p><b>โหมด AI เปิดอยู่:</b> ${esc(modelName(ai.model))} จะอ่านทุกไฟล์ที่อัปโหลด (ไม่เกิน 5 MB, ครั้งละ 1 โควตา) แล้วกรอกข้อมูลให้ ระบบตรวจกับ PO และใบรับสินค้าต่อทันที</p><p class="hint">${esc(remainingText(ai.status) || "")}</p></div>`
+    : `<span class="ico info">i</span><div><p><b>โหมดออฟไลน์:</b> ไฟล์ตัวอย่างด้านล่าง ระบบรู้จักและอ่านข้อมูลให้ทันที ไฟล์อื่นจะเข้าคิวเป็น “รอกรอกข้อมูล” ให้กรอกจากเอกสารเองในหน้ารายละเอียด</p><p>อยากให้ AI อ่านเอกสารให้ <button type="button" class="link" data-ai-open>เปิดโหมด AI ›</button></p></div>`;
+}
+function openAiDialog() {
+  const on = ai.active;
+  $("#aiOff").hidden = on; $("#aiOn").hidden = !on;
+  $("#btnAiOn").hidden = on; $("#btnAiOff").hidden = !on;
+  $("#aiOnText").textContent = on ? `เปิดอยู่: ${modelName(ai.model)} · ${remainingText(ai.status) || ""}` : "";
+  $("#aiError").textContent = "";
+  $("#aiForm").keyword.value = "";
+  $("#aiDialog").showModal();
+}
+$("#aiPill").addEventListener("click", openAiDialog);
+document.addEventListener("click", (e) => { if (e.target.closest("[data-ai-open]")) openAiDialog(); });
+$("#btnAiOff").addEventListener("click", () => { ai.lock(); $("#aiDialog").close(); toast("กลับเป็นโหมดออฟไลน์แล้ว"); });
+$("#aiForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = e.target.keyword.value.trim();
+  if (!text || !(await ai.isKeyword(text))) { $("#aiError").textContent = "คีย์เวิร์ดไม่ถูกต้อง"; return; }
+  const btn = $("#btnAiOn");
+  btn.disabled = true; btn.textContent = "กำลังเชื่อมต่อ…";
+  const r = await ai.unlock(text);
+  btn.disabled = false; btn.textContent = "เปิดโหมด AI";
+  if (!r.ok) { $("#aiError").textContent = r.message; return; }
+  $("#aiDialog").close();
+  toast(`เปิดโหมด AI แล้ว · ${remainingText(ai.status)}`);
+});
+
 // ---------- อัปโหลด ----------
 const MAX_BYTES = 10 * 1024 * 1024;
 const OK_TYPE = /\.(pdf|jpe?g|png|webp)$/i;
@@ -484,20 +578,42 @@ function renderUpload() {
 }
 async function handleFiles(files) {
   const out = [];
+  const show = () => {
+    $("#uploadResult").innerHTML = out.map((o) => `<li class="${o.busy ? "busy" : ""}">${ico(o.level)}<div><div class="title">${esc(o.title)}</div><div class="detail">${esc(o.detail)}${o.link ? `<a href="${o.link}">${o.linkText} ›</a>` : ""}</div></div></li>`).join("");
+  };
   for (const file of files) {
-    if (!OK_TYPE.test(file.name)) { out.push({ level: "critical", title: file.name, detail: "รองรับเฉพาะ PDF, JPG, PNG, WEBP" }); continue; }
-    if (file.size > MAX_BYTES) { out.push({ level: "critical", title: file.name, detail: "ไฟล์ใหญ่เกิน 10 MB" }); continue; }
-    const inv = addUpload(state, { name: file.name });
-    try { await idb.put(inv.id, file); } catch { out.push({ level: "warning", title: file.name, detail: "เก็บไฟล์ในเบราว์เซอร์ไม่ได้ จะดูเอกสารไม่ได้หลังรีเฟรช" }); urlCache.set(inv.id, URL.createObjectURL(file)); }
+    if (!OK_TYPE.test(file.name)) { out.push({ level: "critical", title: file.name, detail: "รองรับเฉพาะ PDF, JPG, PNG, WEBP" }); show(); continue; }
+    if (file.size > MAX_BYTES) { out.push({ level: "critical", title: file.name, detail: "ไฟล์ใหญ่เกิน 10 MB" }); show(); continue; }
+    const row = { level: "info", title: file.name, detail: "" };
+    out.push(row);
+    // โหมด AI: ให้ Claude อ่าน ถ้าไม่สำเร็จ (โควตาเต็ม ติดต่อไม่ได้) ใช้ทางออฟไลน์ต่อ
+    let read = null, aiNote = "";
+    if (ai.active) {
+      if (file.size > MAX_FILE_BYTES) aiNote = "ไฟล์ใหญ่เกิน 5 MB ที่ AI อ่านได้ · ";
+      else {
+        Object.assign(row, { busy: true, detail: `${modelName(ai.model)} กำลังอ่าน (ถ้า server เพิ่งตื่นอาจรอราว 1 นาที)` });
+        show();
+        const r = await aiRead(file, file.name);
+        row.busy = false;
+        if (r.ok) read = r.data;
+        else aiNote = `AI อ่านไม่สำเร็จ: ${r.error} · `;
+      }
+    }
+    const inv = addUpload(state, read
+      ? { name: file.name, extracted: read.extracted, uncertain: read.uncertain, note: `อ่านด้วย AI (${modelName(read.model)})` }
+      : { name: file.name });
+    try { await idb.put(inv.id, file); } catch { urlCache.set(inv.id, URL.createObjectURL(file)); aiNote += "เก็บไฟล์ในเบราว์เซอร์ไม่ได้ จะดูเอกสารไม่ได้หลังรีเฟรช · "; }
     const it = evaluate(state).find((i) => i.id === inv.id);
-    const blank = !inv.extracted.invoiceNo;
-    out.push(blank
-      ? { level: "info", title: `${inv.id} · ${file.name}`, detail: "เข้าคิวแล้ว รอกรอกข้อมูลจากเอกสาร", link: `#inv/${inv.id}`, linkText: "กรอกข้อมูล" }
-      : { level: STATUS[it.result.status].level, title: `${inv.id} · ${file.name}`, detail: `ไฟล์ตัวอย่างที่ระบบรู้จัก อ่านข้อมูลแล้ว · ผลตรวจ: ${STATUS[it.result.status].label}`, link: `#inv/${inv.id}`, linkText: "เปิดดู" });
+    const blank = !inv.extracted.invoiceNo && !inv.extracted.lines.length;
+    const how = read ? `AI อ่านแล้ว${read.uncertain.length ? ` (ไม่แน่ใจ ${read.uncertain.length} ช่อง)` : ""}` : "ไฟล์ตัวอย่างที่ระบบรู้จัก อ่านข้อมูลแล้ว";
+    Object.assign(row, blank
+      ? { level: "info", title: `${inv.id} · ${file.name}`, detail: `${aiNote}เข้าคิวแล้ว รอกรอกข้อมูลจากเอกสาร`, link: `#inv/${inv.id}`, linkText: "กรอกข้อมูล" }
+      : { level: STATUS[it.result.status].level, title: `${inv.id} · ${file.name}`, detail: `${aiNote}${how} · ผลตรวจ: ${STATUS[it.result.status].label}`, link: `#inv/${inv.id}`, linkText: "เปิดดู" });
+    save();
+    show();
   }
   state.sample = state.sample && state.invoices.every((i) => i.source === "sample" || SAMPLE_INVOICES.some((s) => s.file === i.file));
   save();
-  $("#uploadResult").innerHTML = out.map((o) => `<li>${ico(o.level)}<div><div class="title">${esc(o.title)}</div><div class="detail">${esc(o.detail)}${o.link ? `<a href="${o.link}">${o.linkText} ›</a>` : ""}</div></div></li>`).join("");
   const pending = evaluate(state).filter((i) => i.state === "pending").length;
   $("#tabCount").textContent = pending ? String(pending) : "";
 }
@@ -614,4 +730,6 @@ document.addEventListener("click", (e) => {
   if (menu.open && !e.target.closest(".menu")) menu.open = false;
 });
 
+updateAiUi();
 render();
+ai.checkStatus();

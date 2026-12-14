@@ -3,8 +3,8 @@ export const projectsData = [
     id: 8,
     name: "AI Invoice Matching",
     description:
-      "An accounts-payable tool that checks supplier invoices against purchase orders and goods receipts (3-way matching): price within tolerance, billed vs received quantity, VAT 7%, Thai 13-digit tax ID checksum, vendor vs PO, and duplicate invoices. Review a queue of 10 fictional sample invoices (PDFs and a blurry photo), compare each line side by side, approve, hold, or return to the vendor with a drafted email, record goods receipts, tune the rules, and see a report. Upload your own PDF or photo and key in the data; everything stays in the browser.",
-    tools: ["JavaScript", "Node.js", "Chart.js", "ERP", "Accounting"],
+      "An accounts-payable tool that checks supplier invoices against purchase orders and goods receipts (3-way matching): price within tolerance, billed vs received quantity, VAT 7%, Thai 13-digit tax ID checksum, vendor vs PO, and duplicate invoices. Review a queue of 10 fictional sample invoices (PDFs and a blurry photo), compare each line side by side, approve, hold, or return to the vendor with a drafted email, record goods receipts, tune the rules, and see a report. Upload your own PDF or photo and key in the data; everything stays in the browser. Click the mode badge and enter \"ขอลอง demo api หน่อย\" to let Claude read uploaded invoices (structured outputs) and draft the vendor email (10 uses/day).",
+    tools: ["Claude API", "JavaScript", "Node.js", "Chart.js", "ERP"],
     role: "Full Stack Developer",
     code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/public/projects/invoice-matching",
     demo: "/projects/invoice-matching/",

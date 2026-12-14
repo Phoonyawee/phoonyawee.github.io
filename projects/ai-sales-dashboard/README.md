@@ -1,19 +1,21 @@
-# AI Sales Dashboard (+ backend ของ OPD Flow Dashboard)
+# AI Sales Dashboard (+ backend ของ OPD Flow Dashboard และ AI Invoice Matching)
 
 Dashboard ยอดขายที่ **พิมพ์ถาม AI เป็นภาษาไทยแล้วได้คำตอบพร้อมกราฟ** โดย AI ดึงข้อมูลผ่าน MCP (Model Context Protocol) server
 
-**Demo:** https://phoonyawee.github.io/projects/ai-sales-dashboard/ · OPD: https://phoonyawee.github.io/projects/opd-dashboard/
+**Demo:** https://phoonyawee.github.io/projects/ai-sales-dashboard/ · OPD: https://phoonyawee.github.io/projects/opd-dashboard/ · Invoice: https://phoonyawee.github.io/projects/invoice-matching/
 
-backend ตัวนี้ให้บริการสองโปรเจกต์ (deploy บน Render ตัวเดียว):
+backend ตัวนี้ให้บริการสามโปรเจกต์ (deploy บน Render ตัวเดียว):
 - `/api/ask` AI Sales Dashboard: MCP server แยก process (stdio) อ่านข้อมูลยอดขาย
 - `/api/opd/ask` OPD Flow Dashboard: ทุกคำถามสร้าง OPD MCP server ในหน่วยความจำจากตารางที่เบราว์เซอร์ส่งมา ตอบเสร็จแล้วทิ้ง
+- `/api/invoice/extract` AI Invoice Matching: Claude อ่านใบแจ้งหนี้จาก PDF/รูป (structured outputs ตาม JSON schema) แล้วหน้าเว็บตรวจกับ PO ต่อเอง
+- `/api/invoice/email` AI Invoice Matching: Claude ร่างอีเมลถึงผู้ขายจากประเด็นที่ระบบตรวจพบ
 
 ข้อมูล: ยอดขายจำลองปี 2026 จากไฟล์ `sales_data_2026.xlsx` (10,678 รายการ, 4 สาขา, 4 หมวด, 13 สินค้า, 10 พนักงาน)
 
 ## โหมดออฟไลน์ กับ โหมด AI จริง
 
-แชทของทั้งสองหน้า **ตอบแบบออฟไลน์เป็นค่าเริ่มต้น** (ไม่มีค่าใช้จ่าย)
-พิมพ์คีย์เวิร์ด **"ขอลอง demo api หน่อย"** ในช่องแชทเพื่อสลับเป็น AI จริง (Claude Haiku 5.5 ผ่าน MCP)
+ทุกหน้า **ทำงานแบบออฟไลน์เป็นค่าเริ่มต้น** (ไม่มีค่าใช้จ่าย)
+พิมพ์คีย์เวิร์ด **"ขอลอง demo api หน่อย"** ในช่องแชท (หน้า Invoice: กดป้าย "โหมดออฟไลน์" ที่หัวเว็บ) เพื่อสลับเป็น AI จริง (Claude Haiku 5.5)
 
 - หน้าเว็บเก็บแค่ SHA-256 ของคีย์เวิร์ด (`keywordHash` ใน `config.js`) ตัวจริงอยู่ใน `DEMO_KEYWORD` ของ backend
   ไม่สนช่องว่าง ตัวพิมพ์ และคำลงท้าย เช่น ครับ/หน่อย เปลี่ยนคีย์เวิร์ดด้วย `node scripts/keyword-hash.js "คำใหม่"` แล้วแก้ทั้ง config.js และ env
@@ -66,8 +68,12 @@ backend ตัวนี้ให้บริการสองโปรเจก
 | `public/projects/opd-dashboard/lib/opd-capacity.js` | กำลังแพทย์เทียบจำนวนคนไข้รายชั่วโมง + what-if: แบบจำลองคิวพบแพทย์ (จำนวนแพทย์ เวลาเริ่ม เวลาตรวจต่อคน อ่านจากข้อมูลจริง) |
 | `backend/agent.js` | วงจรถาม Claude ที่ใช้ร่วมกัน: ส่ง tools, รัน tool ผ่าน MCP, `render_chart`, วนจนได้คำตอบ |
 | `backend/sales.js` / `backend/opd.js` | system prompt, tools และกราฟของแต่ละโปรเจกต์ |
+| `backend/invoice.js` | อ่านใบแจ้งหนี้ (PDF เป็น document, รูปเป็น image) และร่างอีเมล ด้วย structured outputs ตรวจชนิด/ขนาด/หัวไฟล์ก่อนส่ง |
+| `public/projects/invoice-matching/lib/extract.js` | JSON schema, prompt และการทำความสะอาดผลที่ AI อ่าน (วันที่ พ.ศ. → ค.ศ., ตัวเลขมีจุลภาค ฯลฯ) |
+| `public/projects/invoice-matching/lib/match.js` | 3-way matching (ราคา จำนวน VAT เลขผู้เสียภาษี ใบซ้ำ) ใช้ทั้งเบราว์เซอร์และ test |
+| `scripts/make-invoices.cjs` | สร้างใบแจ้งหนี้ตัวอย่าง (PDF + รูปถ่าย + ภาพตัวอย่าง) จากข้อมูลสมมติด้วย Playwright |
 | `backend/quota.js` | โควตาวันละ/เดือนละ ต่อโปรเจกต์ (หน่วยความจำ หรือ Upstash Redis) |
-| `backend/server.js` | Express: `/api/status`, `/api/unlock`, `/api/ask`, `/api/opd/ask`, CORS, เสิร์ฟหน้าเว็บ |
+| `backend/server.js` | Express: `/api/status`, `/api/unlock`, `/api/ask`, `/api/opd/ask`, `/api/invoice/extract`, `/api/invoice/email`, CORS, เสิร์ฟหน้าเว็บ |
 | `scripts/keyword-hash.js` | สร้าง `keywordHash` ของคีย์เวิร์ดเปิดโหมด AI |
 | `scripts/import-xlsx.js` | แปลง Excel เป็น `data/sales.json` |
 | `test/*.test.js` | ทดสอบวงจร AI ด้วย Claude จำลอง (ไม่ต้องมี API key), โควตา, OPD MCP server, โหมดออฟไลน์ |
@@ -81,7 +87,7 @@ backend ตัวนี้ให้บริการสองโปรเจก
 cd projects/ai-sales-dashboard
 npm install
 cp .env.example .env    # แล้วใส่ ANTHROPIC_API_KEY
-npm start               # http://localhost:3000 และ http://localhost:3000/opd/
+npm start               # http://localhost:3000, /opd/ และ /invoice/
 npm test
 ```
 
@@ -108,7 +114,7 @@ claude mcp add sales -- node /path/to/phoonyawee.github.io/projects/ai-sales-das
    - **Start Command:** `npm start`
 3. **Environment:** ใส่ `ANTHROPIC_API_KEY` และ `DEMO_KEYWORD` (ค่าอื่นดู `.env.example`)
 4. พอ deploy เสร็จ จะได้ URL เช่น `https://ai-sales-dashboard-wx1o.onrender.com` ให้ใส่ใน
-   `config.js` → `apiBase` ของทั้งสองหน้าแล้ว push ขึ้น main
+   `config.js` → `apiBase` ของทุกหน้าแล้ว push ขึ้น main
 
 แผนฟรีของ Render จะหลับเมื่อไม่มีคนใช้ ครั้งแรกที่เปิดหน้าเว็บอาจรอ backend ตื่นประมาณ 1 นาที
 
@@ -120,4 +126,7 @@ claude mcp add sales -- node /path/to/phoonyawee.github.io/projects/ai-sales-das
 - ใช้ `claude-haiku-5-5` (effort medium) ราว $0.0015 ต่อคำถาม ตัวเลขทั้งหมดมาจาก tool โมเดลเล็กจึงพอ
   เปลี่ยนเป็นโมเดลอื่นได้ด้วย `CLAUDE_MODEL` (โมเดลที่ไม่ใช่ Haiku จะเปิด server-side fallback ให้เอง)
 - OPD: รับเฉพาะช่องเลขคิว คลินิก ประเภท สิทธิ์ เวลา และผลลัพธ์ แถวที่ผิดถูกตัดทิ้ง ไม่บันทึกและไม่ log ข้อมูลคนไข้
+- Invoice: ไฟล์ไม่เกิน 5 MB ชนิด PDF/JPG/PNG/WEBP และหัวไฟล์ต้องตรงกับชนิด ส่งให้ Claude อ่านแล้วทิ้ง ไม่บันทึกไฟล์
+  1 เอกสาร = 1 โควตา, 1 อีเมล = 1 โควตา (effort low) ข้อความบนเอกสารถือเป็นข้อมูล ไม่ใช่คำสั่ง และผลถูกบังคับให้ตรง schema
+  ตัวเลขที่ AI อ่านได้ไม่ถูกเชื่อทันที หน้าเว็บตรวจยอด VAT และเลขผู้เสียภาษีซ้ำเสมอ ช่องที่ AI ไม่แน่ใจจะขึ้นเตือนให้ตรวจกับเอกสาร
 - prompt ระบบและรายการ tools เหมือนเดิมทุกครั้ง จึงใช้ prompt caching ลดค่าใช้จ่ายได้

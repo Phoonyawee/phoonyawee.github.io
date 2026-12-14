@@ -14,10 +14,11 @@ const settings = { ...structuredClone(DEFAULT_SETTINGS), asOf: SAMPLE_AS_OF };
 const data = parseOpdPayload(JSON.parse(JSON.stringify({ visits, settings })));
 const call = async (mcp, name, args) => (await mcp.callTool({ name, arguments: args })).structuredContent;
 
-test("ai-mode.js สองชุดต้องเหมือนกัน", () => {
-  const a = fs.readFileSync(path.join(here, "../../../public/projects/ai-sales-dashboard/lib/ai-mode.js"), "utf8");
-  const b = fs.readFileSync(path.join(here, "../../../public/projects/opd-dashboard/lib/ai-mode.js"), "utf8");
-  assert.equal(a, b);
+test("ai-mode.js ทั้งสามชุดต้องเหมือนกัน", () => {
+  const read = (p) => fs.readFileSync(path.join(here, `../../../public/projects/${p}/lib/ai-mode.js`), "utf8");
+  const a = read("ai-sales-dashboard");
+  assert.equal(read("opd-dashboard"), a);
+  assert.equal(read("invoice-matching"), a);
 });
 
 test("ข้อมูลจากเบราว์เซอร์: รับเฉพาะช่องที่รู้จัก ทิ้งแถวที่ผิด", () => {
