@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Invoice Matching</title>
+<meta name="description" content="ตรวจใบแจ้งหนี้กับใบสั่งซื้อและใบรับสินค้า (3-way matching) ราคา จำนวน VAT เลขผู้เสียภาษี ใบซ้ำ ข้อมูลตัวอย่างสมมติทั้งหมด ข้อมูลอยู่ในเบราว์เซอร์เท่านั้น">
+<link rel="preload" href="fonts/noto-sans-thai-thai.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div>
+      <h1>Invoice Matching</h1>
+      <p class="sub">ตรวจใบแจ้งหนี้ กับ PO และใบรับสินค้า <span id="sampleBadge" class="tag sample" hidden>ข้อมูลสมมติ</span></p>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="หน้า">
+    <a href="#queue" data-tab="queue">คิวตรวจ <span class="count" id="tabCount"></span></a>
+    <a href="#upload" data-tab="upload">อัปโหลด</a>
+    <a href="#master" data-tab="master">ข้อมูลหลัก</a>
+    <a href="#report" data-tab="report">รายงาน</a>
+  </nav>
+  <details class="menu">
+    <summary class="btn ghost">ข้อมูล</summary>
+    <div class="menu-list">
+      <button type="button" id="btnReset">โหลดตัวอย่างใหม่</button>
+      <hr>
+      <button type="button" id="btnClear" class="danger">ล้างข้อมูลทั้งหมด</button>
+    </div>
+  </details>
+</header>
+
+<main>
+  <!-- คิวตรวจ -->
+  <section id="view-queue" class="view" hidden>
+    <section class="kpis" id="kpis"></section>
+    <section class="card">
+      <div class="card-head">
+        <h2>ใบแจ้งหนี้</h2>
+        <p class="hint">กดที่แถวเพื่อดูรายละเอียดเทียบกับ PO และใบรับสินค้า</p>
+      </div>
+      <div class="filters">
+        <label><span>ผลตรวจ</span><select id="fStatus"><option value="">ทั้งหมด</option></select></label>
+        <label><span>สถานะงาน</span><select id="fState"><option value="">ทั้งหมด</option></select></label>
+        <label><span>ผู้ขาย</span><select id="fVendor"><option value="">ทั้งหมด</option></select></label>
+        <label class="grow"><span>ค้นหา</span><input type="search" id="fText" placeholder="เลขที่ใบแจ้งหนี้ / PO / ชื่อผู้ขาย"></label>
+      </div>
+      <div class="table-wrap">
+        <table class="queue-table">
+          <thead><tr><th>เลขที่</th><th class="left">ผู้ขาย</th><th class="left">PO</th><th>วันที่</th><th>ยอดสุทธิ</th><th class="left">ผลตรวจ</th><th class="left">ประเด็นหลัก</th><th class="left">สถานะงาน</th></tr></thead>
+          <tbody id="queueBody"></tbody>
+        </table>
+      </div>
+      <p class="hint empty-note" id="queueEmpty" hidden>ไม่มีใบแจ้งหนี้ตามตัวกรองนี้</p>
+    </section>
+  </section>
+
+  <!-- รายละเอียด -->
+  <section id="view-detail" class="view" hidden>
+    <div class="detail-nav">
+      <a href="#queue" class="btn ghost">‹ กลับไปคิว</a>
+      <span class="hint" id="detailPos"></span>
+      <div class="row">
+        <button type="button" class="btn ghost" id="btnPrev" aria-label="ใบก่อนหน้า">‹</button>
+        <button type="button" class="btn ghost" id="btnNext" aria-label="ใบถัดไป">›</button>
+      </div>
+    </div>
+    <div class="detail-grid">
+      <aside class="card doc">
+        <div class="card-head"><h2 id="docTitle">เอกสาร</h2><a id="docOpen" target="_blank" rel="noopener" class="hint">เปิดในแท็บใหม่ ↗</a></div>
+        <div class="doc-view" id="docView"></div>
+      </aside>
+      <div class="detail-main">
+        <section class="card verdict" id="verdict"></section>
+        <section class="card">
+          <div class="card-head"><h2>ข้อมูลที่อ่านได้</h2><button type="button" class="btn ghost small" id="btnEdit">แก้ไขข้อมูล</button></div>
+          <dl class="fields" id="fields"></dl>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>เทียบทีละรายการ</h2><p class="hint">ใบแจ้งหนี้ ↔ PO ↔ รับเข้าจริง</p></div>
+          <div class="table-wrap">
+            <table class="lines-table">
+              <thead><tr><th class="left">รายการบนใบแจ้งหนี้</th><th class="left">ตรงกับใน PO</th><th>จำนวน</th><th>ราคา/หน่วย</th><th>ยอด</th></tr></thead>
+              <tbody id="linesBody"></tbody>
+            </table>
+          </div>
+          <div class="totals" id="totals"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>ประวัติ</h2></div>
+          <ol class="log" id="detailLog"></ol>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- อัปโหลด -->
+  <section id="view-upload" class="view" hidden>
+    <section class="card">
+      <div class="card-head"><h2>อัปโหลดใบแจ้งหนี้</h2><p class="hint">PDF หรือรูปถ่าย (JPG, PNG) ไม่เกิน 10 MB ต่อไฟล์ ไฟล์อยู่ในเบราว์เซอร์นี้เท่านั้น</p></div>
+      <label class="drop" id="drop" for="fileInput" tabindex="0">
+        <span class="drop-ico" aria-hidden="true">⇪</span>
+        <b>ลากไฟล์มาวางที่นี่ หรือกดเพื่อเลือกไฟล์</b>
+        <span class="hint">เลือกได้หลายไฟล์พร้อมกัน</span>
+      </label>
+      <input type="file" id="fileInput" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*" multiple hidden>
+      <ul class="notes upload-result" id="uploadResult"></ul>
+      <div class="mode-note">
+        <span class="ico info">i</span>
+        <p><b>โหมดออฟไลน์:</b> ไฟล์ตัวอย่างด้านล่าง ระบบรู้จักและอ่านข้อมูลให้ทันที ไฟล์อื่นจะเข้าคิวเป็น “รอกรอกข้อมูล” ให้กรอกจากเอกสารเองในหน้ารายละเอียด</p>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>เอกสารตัวอย่าง</h2><p class="hint">ดาวน์โหลดไปลองอัปโหลด หรือเปิดดู ข้อมูลสมมติทั้งหมด ไม่ใช่ใบกำกับภาษีจริง</p></div>
+      <div class="samples" id="sampleList"></div>
+    </section>
+  </section>
+
+  <!-- ข้อมูลหลัก -->
+  <section id="view-master" class="view" hidden>
+    <div class="seg" role="tablist" id="masterTabs">
+      <button type="button" data-m="pos" aria-selected="true">ใบสั่งซื้อ</button>
+      <button type="button" data-m="receipts">ใบรับสินค้า</button>
+      <button type="button" data-m="vendors">ผู้ขาย</button>
+      <button type="button" data-m="approved">อนุมัติแล้ว</button>
+      <button type="button" data-m="rules">เกณฑ์ตรวจ</button>
+    </div>
+    <section class="card" id="masterBody"></section>
+  </section>
+
+  <!-- รายงาน -->
+  <section id="view-report" class="view" hidden>
+    <section class="kpis" id="reportKpis"></section>
+    <section class="card">
+      <div class="card-head"><h2>ผลตรวจ</h2><p class="hint">สัดส่วนใบแจ้งหนี้ตามผลเทียบ 3 ทาง</p></div>
+      <div id="statusBar"></div>
+    </section>
+    <div class="grid" id="reportCharts"></div>
+    <section class="card">
+      <div class="card-head"><h2>บันทึกการทำงาน</h2><p class="hint">ใครทำอะไรกับใบไหน ล่าสุดอยู่บน</p></div>
+      <div class="table-wrap tall">
+        <table><thead><tr><th class="left">เวลา</th><th class="left">ใบ</th><th class="left">การกระทำ</th><th class="left">รายละเอียด</th></tr></thead><tbody id="logBody"></tbody></table>
+      </div>
+    </section>
+  </section>
+
+  <section id="view-empty" class="view card empty" hidden>
+    <span class="logo big" aria-hidden="true"></span>
+    <h2>ยังไม่มีใบแจ้งหนี้</h2>
+    <p>อัปโหลดใบแจ้งหนี้ หรือเปิดชุดตัวอย่าง 10 ใบที่มีทั้งใบที่ตรงและใบที่มีปัญหาแบบที่เจอจริง</p>
+    <div class="row">
+      <button type="button" class="btn" data-action="sample">เปิดตัวอย่าง</button>
+      <a class="btn ghost" href="#upload">อัปโหลด</a>
+    </div>
+  </section>
+
+  <footer class="foot">
+    ข้อมูลทั้งหมดเป็นข้อมูลสมมติเพื่อสาธิตระบบ ชื่อบริษัทและเลขผู้เสียภาษีไม่ใช่ของจริง (เลขขึ้นต้น 099)<br>
+    ข้อมูลที่แก้ไขและไฟล์ที่อัปโหลดเก็บในเบราว์เซอร์นี้เท่านั้น ไม่ส่งออกไปที่ใด
+  </footer>
+</main>
+
+<!-- แก้ไขข้อมูลที่อ่านได้ -->
+<dialog id="editDialog" class="wide">
+  <form method="dialog" id="editForm">
+    <h2>แก้ไขข้อมูลที่อ่านได้ <span class="hint" id="editTitle"></span></h2>
+    <p class="hint">ตรวจกับเอกสารด้านซ้าย ผลตรวจจะคำนวณใหม่ทันทีที่บันทึก</p>
+    <div class="edit-cols">
+      <div class="doc-view small" id="editDoc"></div>
+      <div>
+        <div class="form-grid">
+          <label class="span2">ชื่อผู้ขาย <input name="vendorName" list="vendorNames" autocomplete="off"></label>
+          <label>เลขผู้เสียภาษีผู้ขาย <input name="vendorTaxId" inputmode="numeric" placeholder="13 หลัก"></label>
+          <label>เลขที่ใบแจ้งหนี้ <input name="invoiceNo"></label>
+          <label>วันที่ <input name="date" type="date"></label>
+          <label>เลขที่ PO <input name="poNo" list="poNos" autocomplete="off"></label>
+        </div>
+        <datalist id="vendorNames"></datalist>
+        <datalist id="poNos"></datalist>
+        <div class="table-wrap">
+          <table class="edit-lines">
+            <thead><tr><th class="left">รายการ</th><th class="left">หน่วย</th><th>จำนวน</th><th>ราคา/หน่วย</th><th>จำนวนเงิน</th><th></th></tr></thead>
+            <tbody id="editLines"></tbody>
+          </table>
+        </div>
+        <button type="button" class="link" id="btnAddLine">+ เพิ่มรายการ</button>
+        <div class="form-grid three">
+          <label>รวมก่อน VAT <input name="subtotal" inputmode="decimal"></label>
+          <label>VAT <input name="vat" inputmode="decimal"></label>
+          <label>ยอดสุทธิ <input name="total" inputmode="decimal"></label>
+        </div>
+        <button type="button" class="link" id="btnCalc">คำนวณยอดรวมจากรายการให้</button>
+      </div>
+    </div>
+    <p class="form-error" id="editError" role="alert"></p>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close>ยกเลิก</button>
+      <button type="submit" class="btn">บันทึกและตรวจใหม่</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- อนุมัติ / พักไว้ (ใส่หมายเหตุ) -->
+<dialog id="noteDialog">
+  <form method="dialog" id="noteForm">
+    <h2 id="noteTitle"></h2>
+    <p class="hint" id="noteHint"></p>
+    <label class="wide">หมายเหตุ <textarea name="note" rows="3"></textarea></label>
+    <p class="form-error" id="noteError" role="alert"></p>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close>ยกเลิก</button>
+      <button type="submit" class="btn" id="noteSubmit">ยืนยัน</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ส่งกลับผู้ขาย -->
+<dialog id="emailDialog" class="mid">
+  <form method="dialog" id="emailForm">
+    <h2>ส่งกลับผู้ขาย</h2>
+    <p class="hint">ร่างอีเมลจากประเด็นที่ตรวจพบ แก้ไขได้ก่อนคัดลอกไปส่ง (ระบบสาธิตไม่ได้ส่งอีเมลจริง)</p>
+    <label class="wide">ถึง <input name="to"></label>
+    <label class="wide">เรื่อง <input name="subject"></label>
+    <label class="wide">ข้อความ <textarea name="body" rows="14"></textarea></label>
+    <p class="form-error" id="emailError" role="alert"></p>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close>ยกเลิก</button>
+      <button type="button" class="btn ghost" id="btnCopy">คัดลอกข้อความ</button>
+      <button type="submit" class="btn">บันทึกว่าส่งกลับแล้ว</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- บันทึกรับสินค้า -->
+<dialog id="grDialog">
+  <form method="dialog" id="grForm">
+    <h2>บันทึกรับสินค้า <span class="hint" id="grTitle"></span></h2>
+    <p class="hint">ใส่จำนวนที่รับเข้าคลังครั้งนี้ ใบแจ้งหนี้ที่อ้าง PO นี้จะตรวจใหม่ทันที</p>
+    <label class="wide">วันที่รับ <input type="date" name="date" required></label>
+    <div id="grLines" class="gr-lines"></div>
+    <p class="form-error" id="grError" role="alert"></p>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close>ยกเลิก</button>
+      <button type="submit" class="btn">บันทึก</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="vendor/chart.umd.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

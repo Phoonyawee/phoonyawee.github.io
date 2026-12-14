@@ -85,12 +85,20 @@ function html(inv, vendorId, taxId, { photo = false } = {}) {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch();
   const page = await browser.newPage();
+  // ภาพตัวอย่างของ PDF (มือถือหลายรุ่นแสดง PDF ใน iframe ไม่ได้ หน้าเว็บจึงแสดงภาพนี้แทน)
+  const shot = await browser.newPage({ viewport: { width: 794, height: 1123 }, deviceScaleFactor: 1.4 });
+  await shot.emulateMedia({ media: "print" });
+  fs.mkdirSync(path.join(OUT, "preview"), { recursive: true });
   for (const inv of SAMPLE_INVOICES) {
     const vendor = VENDORS.find((v) => v.name === inv.doc.vendorName);
     const file = path.join(OUT, inv.file);
     if (!inv.photo) {
       await page.setContent(html(inv, vendor.id, inv.doc.vendorTaxId), { waitUntil: "networkidle" });
       await page.pdf({ path: file, format: "A4", printBackground: true });
+      await shot.setContent(html(inv, vendor.id, inv.doc.vendorTaxId), { waitUntil: "networkidle" });
+      const prev = path.join(OUT, "preview", inv.file.replace(/\.pdf$/, ".jpg"));
+      await shot.screenshot({ path: prev, type: "jpeg", quality: 74 });
+      console.log("wrote", path.relative(ROOT, prev), fs.statSync(prev).size, "bytes");
     } else {
       // รูปถ่ายเอกสาร: วางกระดาษเอียงบนโต๊ะ แสงไม่เท่ากัน เบลอเล็กน้อย แล้วบีบอัด JPEG
       await page.setViewportSize({ width: 794, height: 1123 });

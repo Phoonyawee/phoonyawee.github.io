@@ -6,6 +6,10 @@ import { fileURLToPath } from "node:url";
 import { isValidTaxId, taxIdCheckDigit, formatTaxId } from "../../../public/projects/invoice-matching/lib/tax-id.js";
 import { SAMPLE_INVOICES, VENDORS, BUYER, sampleMaster } from "../../../public/projects/invoice-matching/lib/sample-data.js";
 import { matchInvoice, toApproved, summarize, similarity, thaiDate } from "../../../public/projects/invoice-matching/lib/match.js";
+import {
+  sampleState, evaluate, approve, hold, returnToVendor, reopen, updateExtracted, addUpload, addReceipt,
+  poLineStatus, emailDraft, reportData, sortQueue, mainProblem,
+} from "../../../public/projects/invoice-matching/lib/workflow.js";
 
 const master = sampleMaster();
 const results = Object.fromEntries(SAMPLE_INVOICES.map((s) => [s.id, matchInvoice(s.extracted, master)]));
@@ -93,4 +97,82 @@ test("ไฟล์เอกสารตัวอย่างมีครบ", ()
     const p = fileURLToPath(new URL(`../../../public/projects/invoice-matching/samples/${s.file}`, import.meta.url));
     assert.ok(existsSync(p), s.file);
   }
+});
+
+// ---------- เฟส 2: ขั้นตอนงาน ----------
+const byId = (st, id) => evaluate(st).find((i) => i.id === id);
+
+test("คิว: เรียงใบที่ไม่ตรงก่อน และประเด็นหลักเป็นภาษาคน", () => {
+  const st = sampleState();
+  const q = sortQueue(evaluate(st));
+  assert.deepEqual(q.map((i) => i.result.status).slice(0, 6), Array(6).fill("mismatch"));
+  assert.equal(q.at(-1).result.status, "match");
+  assert.equal(mainProblem(byId(st, "INV-03").result).label, "ราคาสูงกว่า PO");
+  assert.equal(mainProblem(byId(st, "INV-01").result), null);
+});
+
+test("อนุมัติ: ใบไม่ตรงต้องมีเหตุผล, อนุมัติแล้วนับเป็นวางบิลแล้ว", () => {
+  const st = sampleState();
+  assert.throws(() => approve(st, "INV-08"), /เหตุผล/);
+  approve(st, "INV-08", "ผู้จัดการอนุมัติแล้ว");
+  assert.equal(st.invoices.find((i) => i.id === "INV-08").state, "approved");
+  approve(st, "INV-01");
+  const po = st.master.pos.find((p) => p.no === "PO-2569-0101");
+  assert.deepEqual(poLineStatus(st, po).map((l) => l.billed), [50, 20, 10]);
+  assert.equal(byId(st, "INV-01").result.status, "match", "ใบที่อนุมัติไม่ชนกับตัวเอง");
+  // ส่งใบเดิมซ้ำเข้ามา ต้องจับได้
+  const dup = addUpload(st, { name: "inv-01.pdf" });
+  assert.ok(byId(st, dup.id).result.checks.some((c) => c.code === "duplicate"));
+  hold(st, "INV-02", "รอจัดซื้อ"); returnToVendor(st, "INV-06", "อีเมล");
+  reopen(st, "INV-01");
+  assert.equal(poLineStatus(st, po)[0].billed, 0, "เปิดตรวจใหม่แล้วไม่นับเป็นวางบิล");
+  assert.deepEqual(st.invoices.filter((i) => ["INV-02", "INV-06"].includes(i.id)).map((i) => i.state), ["held", "returned"]);
+});
+
+test("แก้ข้อมูลที่อ่านผิด และรับของเพิ่ม ทำให้ผลตรวจเปลี่ยน", () => {
+  const st = sampleState();
+  const ex = structuredClone(st.invoices.find((i) => i.id === "INV-10").extracted);
+  updateExtracted(st, "INV-10", { ...ex, vendorTaxId: "0995500077882" });
+  assert.equal(byId(st, "INV-10").result.status, "match");
+  assert.match(st.invoices.find((i) => i.id === "INV-10").log.at(-1).note, /0995500077832 → 0995500077882/);
+
+  assert.throws(() => addReceipt(st, { po: "PO-2569-0104", date: "2026-11-20", lines: [{ code: "CL-101", qty: 11 }] }), /ไม่เกิน 10/);
+  const gr = addReceipt(st, { po: "PO-2569-0104", date: "2026-11-20", lines: [{ code: "CL-101", qty: 10 }] });
+  assert.equal(gr.no, "GR-2569-0474");
+  assert.equal(byId(st, "INV-04").result.status, "match");
+});
+
+test("อัปโหลด: ไฟล์ตัวอย่างอ่านได้ทันที ไฟล์อื่นรอกรอกข้อมูล", () => {
+  const st = sampleState();
+  const a = addUpload(st, { name: "INV-03.PDF" });
+  const b = addUpload(st, { name: "scan.jpg" });
+  assert.deepEqual([a.id, b.id], ["INV-11", "INV-12"]);
+  assert.equal(byId(st, a.id).result.status, "mismatch");
+  assert.equal(b.extracted.invoiceNo, "");
+  assert.ok(b.photo);
+  assert.ok(byId(st, b.id).result.checks.some((c) => c.code === "missing"));
+});
+
+test("ร่างอีเมลส่งกลับผู้ขาย: ใส่ประเด็นและสิ่งที่ขอให้ทำ ไม่ใส่ปัญหาการอ่านของเราเอง", () => {
+  const st = sampleState();
+  const d = emailDraft(byId(st, "INV-06"), st.master);
+  assert.equal(d.to, "billing@primeoffice.example");
+  assert.match(d.subject, /IV-6612-0063/);
+  assert.match(d.body, /VAT 7% ไม่ถูกต้อง/);
+  assert.match(d.body, /1,204\.00/);
+  assert.match(d.body, /ออกใบกำกับภาษีฉบับใหม่/);
+  assert.equal(emailDraft(byId(st, "INV-10"), st.master).issues, 0, "เลขอ่านผิดเป็นปัญหาของเรา");
+});
+
+test("รายงาน: นับประเด็นครั้งเดียวต่อใบ และยอดพักจ่ายตามผู้ขาย", () => {
+  const st = sampleState("2026-12-01T09:00:00.000Z");
+  approve(st, "INV-01", "", "2026-12-01T10:00:00.000Z");
+  const d = reportData(evaluate(st));
+  assert.equal(d.autoRate, 20);
+  assert.equal(d.byState.approved.n, 1);
+  const p = Object.fromEntries(d.problems);
+  assert.equal(p["วางบิลเกินที่รับ"], 2);
+  assert.equal(p["ใบแจ้งหนี้ซ้ำ"], 1);
+  assert.equal(d.heldByVendor.reduce((s, x) => s + x[1], 0), d.held);
+  assert.equal(d.log[0].action, "อนุมัติ");
 });
