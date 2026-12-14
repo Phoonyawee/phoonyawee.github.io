@@ -8,7 +8,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { MODEL } from "./agent.js";
 import { createSalesProject } from "./sales.js";
 import { parseOpdPayload, askOpd } from "./opd.js";
-import { parseExtractPayload, parseEmailPayload, extractInvoice, draftEmail, UserFacingError } from "./invoice.js";
+import { parseExtractPayload, parseEmailPayload, parseInvoiceStatePayload, extractInvoice, draftEmail, askInvoice, UserFacingError } from "./invoice.js";
 import { createQuota, storeFromEnv } from "./quota.js";
 import { normalizeKeyword } from "../../../public/projects/ai-sales-dashboard/lib/ai-mode.js";
 
@@ -59,7 +59,7 @@ app.use("/api", (req, res, next) => {
   next();
 });
 const small = express.json({ limit: "32kb" });
-const large = express.json({ limit: "600kb" }); // OPD ส่งตารางคนไข้มาด้วย
+const large = express.json({ limit: "600kb" }); // OPD ส่งตารางคนไข้มาด้วย, invoice ส่งคิวใบแจ้งหนี้
 const upload = express.json({ limit: "7mb" }); // ไฟล์ใบแจ้งหนี้ (base64) ไม่เกิน 5 MB
 
 const projectOf = (req) => (PROJECTS.includes(req.query.project || req.body?.project) ? req.query.project || req.body.project : null);
@@ -147,6 +147,7 @@ const askRoute = (project, prepare, run) =>
 app.post("/api/ask", small, askRoute("sales", () => ({}), (o) => sales.ask(o)));
 app.post("/api/opd/ask", large, askRoute("opd", (req) => ({ data: parseOpdPayload(req.body) }), (o) => askOpd(o)));
 app.post("/api/invoice/extract", upload, aiRoute("invoice", (req) => parseExtractPayload(req.body), (o) => extractInvoice(o), (out) => `extract lines=${out.extracted.lines.length}`));
+app.post("/api/invoice/ask", large, askRoute("invoice", (req) => parseInvoiceStatePayload(req.body), (o) => askInvoice(o)));
 app.post("/api/invoice/email", small, aiRoute("invoice", (req) => parseEmailPayload(req.body), (o) => draftEmail(o), () => "email"));
 app.use("/api", (err, req, res, next) => {
   if (err?.type === "entity.too.large") return res.status(413).json({ error: "ข้อมูลที่ส่งมาใหญ่เกินไป" });

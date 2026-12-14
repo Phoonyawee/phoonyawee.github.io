@@ -10,6 +10,8 @@ import {
 import { chartCard, destroyIn } from "./charts.js";
 import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
 import { MAX_FILE_BYTES, MEDIA_TYPES } from "./lib/extract.js";
+import { answerInvoice, INVOICE_EXAMPLES } from "./lib/invoice-assistant.js";
+import { erpCsv, erpRows, queueCsv } from "./lib/erp-export.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -496,7 +498,9 @@ $$("dialog [data-close]").forEach((b) => b.addEventListener("click", () => b.clo
 // ---------- โหมด AI ----------
 const cfg = window.AI_DASHBOARD_CONFIG || {};
 let wasActive = null;
+const chatHistory = [];
 const ai = createAiMode({ apiBase: cfg.apiBase, project: "invoice", keywordHash: cfg.keywordHash, onChange: () => {
+  if (!ai.active) chatHistory.length = 0;
   updateAiUi();
   if (wasActive !== null && wasActive !== ai.active) render();
   wasActive = ai.active;
@@ -534,6 +538,7 @@ function updateAiUi() {
   const pill = $("#aiPill");
   pill.className = `pill ${ai.active ? "on" : "off"}`;
   pill.textContent = ai.active ? `AI · ${modelName(ai.model)}${ai.status ? ` · ${remainingText(ai.status)}` : ""}` : "โหมดออฟไลน์";
+  $("#chatMode").textContent = ai.active ? `AI จริง · วิเคราะห์ผ่าน MCP server` : "ออฟไลน์ · ไม่เสียค่า AI";
   $("#modeNote").innerHTML = ai.active
     ? `<span class="ico good">✓</span><div><p><b>โหมด AI เปิดอยู่:</b> ${esc(modelName(ai.model))} จะอ่านทุกไฟล์ที่อัปโหลด (ไม่เกิน 5 MB, ครั้งละ 1 โควตา) แล้วกรอกข้อมูลให้ ระบบตรวจกับ PO และใบรับสินค้าต่อทันที</p><p class="hint">${esc(remainingText(ai.status) || "")}</p></div>`
     : `<span class="ico info">i</span><div><p><b>โหมดออฟไลน์:</b> ไฟล์ตัวอย่างด้านล่าง ระบบรู้จักและอ่านข้อมูลให้ทันที ไฟล์อื่นจะเข้าคิวเป็น “รอกรอกข้อมูล” ให้กรอกจากเอกสารเองในหน้ารายละเอียด</p><p>อยากให้ AI อ่านเอกสารให้ <button type="button" class="link" data-ai-open>เปิดโหมด AI ›</button></p></div>`;
@@ -709,6 +714,8 @@ function renderReport(items) {
   destroyIn(box);
   box.innerHTML = "";
   if (d.problems.length) box.append(chartCard({ type: "horizontal_bar", title: "ประเด็นที่พบบ่อย", labels: d.problems.map((p) => p[0]), series: [{ name: "จำนวนใบ", values: d.problems.map((p) => p[1]) }], metric_label: "จำนวน (ใบ)", integer: true }));
+  const nErp = items.filter((i) => i.state === "approved").length;
+  $("#erpCount").textContent = `(${nErp} ใบ)`;
   if (d.heldByVendor.length) box.append(chartCard({ type: "horizontal_bar", title: "ยอดพักจ่ายตามผู้ขาย", labels: d.heldByVendor.map((p) => p[0].replace(/^(บริษัท|ห้างหุ้นส่วนจำกัด)\s*|\s*จำกัด$/g, "")), series: [{ name: "ยอดพักจ่าย", values: d.heldByVendor.map((p) => p[1]) }], metric_label: "ยอดเงิน (บาท)" }));
   $("#logBody").innerHTML = d.log.slice(0, 200).map((l) => `<tr><td>${esc(when(l.at))}</td><td><a href="#inv/${esc(l.id)}">${esc(l.invoiceNo || l.id)}</a></td><td>${esc(l.action)}</td><td>${esc(l.note)}</td></tr>`).join("");
 }
@@ -728,6 +735,123 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-action=sample]")) { state = sampleState(); save(); location.hash = "#queue"; render(); }
   const menu = $(".menu");
   if (menu.open && !e.target.closest(".menu")) menu.open = false;
+});
+
+// ---------- แชทถามเรื่องคิว ----------
+// ปกติตอบแบบออฟไลน์ (lib/invoice-assistant.js) พิมพ์คีย์เวิร์ดหรือเปิดโหมด AI เพื่อให้ Claude ตอบผ่าน Invoice MCP server
+// โหมด AI ส่งคิวใบแจ้งหนี้ (ข้อมูลที่อ่านได้ + ข้อมูลหลัก ไม่ส่งไฟล์และประวัติ) ไปพร้อมคำถาม backend คำนวณแล้วทิ้ง ไม่เก็บ
+$("#examples").innerHTML = INVOICE_EXAMPLES.map((q) => `<button type="button">${esc(q)}</button>`).join("");
+$("#examples").addEventListener("click", (e) => {
+  if (e.target.tagName !== "BUTTON") return;
+  $("#question").value = e.target.textContent;
+  $("#askForm").requestSubmit();
+});
+
+/** ข้อความคำตอบ: **ตัวหนา** และลิงก์เลขที่ใบแจ้งหนี้ไปหน้ารายละเอียด */
+function richText(t) {
+  let html = esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  const ids = new Map();
+  for (const inv of state.invoices) {
+    if (inv.extracted.invoiceNo?.length >= 4) ids.set(esc(inv.extracted.invoiceNo), inv.id);
+    ids.set(esc(inv.id), inv.id);
+  }
+  const keys = [...ids.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (keys.length) html = html.replace(new RegExp(`(?<![\\w-])(${keys.join("|")})(?![\\w-])`, "g"), (m) => `<a href="#inv/${encodeURIComponent(ids.get(m))}">${m}</a>`);
+  return html;
+}
+function bubble(cls, html) {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.innerHTML = html;
+  $("#conversation").append(el);
+  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  return el;
+}
+function showAnswer(el, out, stepsLabel, tag) {
+  el.className = "msg-a";
+  el.innerHTML = `${tag ? `<div class="mode-tag">${esc(tag)}</div>` : ""}<div class="text">${richText(out.answer)}</div>`;
+  if (out.charts?.length) {
+    const box = document.createElement("div");
+    box.className = "charts";
+    box.append(...out.charts.map((c) => chartCard({ ...c, integer: c.integer ?? /ใบ/.test(c.metric_label || "") })));
+    el.append(box);
+  }
+  if (out.steps?.length) {
+    const steps = out.steps.map((x) => `<li><b>${esc(x.tool)}</b> <code>${esc(JSON.stringify(x.input))}</code></li>`).join("");
+    el.insertAdjacentHTML("beforeend", `<details class="steps"><summary>${stepsLabel} ${out.steps.length} ครั้ง</summary><ol>${steps}</ol></details>`);
+  }
+}
+const OFFLINE_TAG = "ออฟไลน์ · ตอบด้วยสคริปต์จากข้อมูลบนหน้านี้ ไม่ได้เรียก AI";
+const answerOffline = (el, q, note) =>
+  showAnswer(el, answerInvoice(q, evaluate(state), state), "สคริปต์คำนวณ", note ? `${note} · ${OFFLINE_TAG}` : OFFLINE_TAG);
+const askPayload = () => ({
+  state: {
+    rules: state.rules,
+    master: { vendors: state.master.vendors.map(({ id, name, taxId }) => ({ id, name, taxId })), pos: state.master.pos, receipts: state.master.receipts, history: state.master.history },
+    invoices: state.invoices.map(({ id, state: st, note, extracted, approvedRecord }) => ({ id, state: st, note, extracted, approvedRecord })),
+  },
+});
+
+$("#askForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("#question").value.trim();
+  if (!q || $("#askBtn").disabled) return;
+  bubble("msg-q", esc(q));
+  $("#question").value = "";
+  $("#askBtn").disabled = true;
+  try {
+    if (await ai.isKeyword(q)) {
+      if (ai.active) { bubble("msg-a", `<div class="text">เปิดโหมด AI อยู่แล้ว (${esc(remainingText(ai.status))}) พิมพ์คำถามได้เลย</div>`); return; }
+      const el = bubble("msg-a", `<div class="text thinking">กำลังเชื่อมต่อ AI (ถ้าเซิร์ฟเวอร์หลับอยู่ อาจใช้เวลาเกือบ 1 นาที)</div>`);
+      const r = await ai.unlock(q);
+      if (!r.ok) { el.className = "msg-a error"; el.innerHTML = `<div class="text">${esc(r.message)}</div>`; return; }
+      el.innerHTML = `<div class="text">เปิดโหมด AI จริงแล้ว: <strong>${esc(modelName(ai.model))}</strong> ตอบผ่าน Invoice MCP server
+${esc(remainingText(ai.status))} ใช้โควตาเดียวกับการอ่านเอกสารและร่างอีเมล</div>`;
+      return;
+    }
+    if (!ai.active) return answerOffline(bubble("msg-a", ""), q);
+
+    const el = bubble("msg-a", `<div class="text thinking">AI กำลังดูคิวใบแจ้งหนี้</div>`);
+    const r = await ai.ask("/api/invoice/ask", { question: q, history: chatHistory, ...askPayload() });
+    if (r.ok) {
+      showAnswer(el, r.data, "AI เรียก MCP tools", `${modelName(r.data.model || ai.model)} · ${remainingText(r.data.quota)}`);
+      chatHistory.push({ role: "user", text: q }, { role: "assistant", text: r.data.answer });
+      if (chatHistory.length > 6) chatHistory.splice(0, chatHistory.length - 6);
+    } else if (r.full) {
+      chatHistory.length = 0;
+      answerOffline(el, q, r.error);
+    } else {
+      el.className = "msg-a error";
+      el.innerHTML = `<div class="text">${esc(r.error)}</div>`;
+    }
+  } finally {
+    $("#askBtn").disabled = false;
+  }
+});
+
+// ---------- ส่งออก CSV ----------
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const stamp = () => new Date().toISOString().slice(0, 10);
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-export]");
+  if (!b) return;
+  $(".menu").open = false;
+  const items = evaluate(state);
+  if (b.dataset.export === "erp") {
+    const n = erpRows(items, state.rules).length;
+    if (!n) { toast("ยังไม่มีใบที่อนุมัติแล้ว ไฟล์ตั้งหนี้ส่งออกเฉพาะใบที่อนุมัติ"); return; }
+    download(`ap-invoice-${stamp()}.csv`, erpCsv(items, state.rules));
+    toast(`ส่งออกแล้ว ${items.filter((i) => i.state === "approved").length} ใบ (${n} รายการ)`);
+  } else {
+    if (!items.length) { toast("ยังไม่มีใบแจ้งหนี้ในคิว"); return; }
+    download(`invoice-queue-${stamp()}.csv`, queueCsv(items));
+    toast(`ส่งออกสถานะ ${items.length} ใบแล้ว`);
+  }
 });
 
 updateAiUi();

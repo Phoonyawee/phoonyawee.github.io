@@ -282,3 +282,161 @@ test("AI อ่านซ้ำ: บันทึกในประวัติ �
   assert.deepEqual(up.uncertain, ["total"]);
   assert.equal(up.log[0].note, "อ่านด้วย AI");
 });
+
+// ---------- เฟส 4: แชท (ออฟไลน์ + MCP) และส่งออก CSV ----------
+import { overview, problemSummary, vendorSummary, findInvoices, poSummary } from "../../../public/projects/invoice-matching/lib/insights.js";
+import { answerInvoice, INVOICE_EXAMPLES } from "../../../public/projects/invoice-matching/lib/invoice-assistant.js";
+import { csvCell, allocateVat, erpRows, erpCsv, queueCsv, ERP_HEADER } from "../../../public/projects/invoice-matching/lib/erp-export.js";
+import { sanitizeInvoiceState, LIMITS } from "../mcp-server/invoice-server.js";
+import { connectInvoice, askInvoice, parseInvoiceStatePayload } from "../backend/invoice.js";
+
+const AT = "2026-12-01T09:00:00.000Z";
+/** สถานะตัวอย่างที่อนุมัติไปแล้ว 2 ใบ (ตรง 1, ไม่ตรงแต่มีเหตุผล 1) */
+function approvedSample() {
+  const s = sampleState(AT);
+  approve(s, "INV-01", "", AT);
+  approve(s, "INV-03", "จัดซื้อยืนยันราคาใหม่แล้ว", AT);
+  return s;
+}
+
+test("สรุปสำหรับแชท: ภาพรวม ประเด็น และรายผู้ขาย ตรงกับรายงานบนหน้าเว็บ", () => {
+  const items = evaluate(sampleState(AT));
+  const o = overview(items);
+  const d = reportData(items);
+  assert.equal(o.invoices, d.n);
+  assert.equal(o.held_amount, d.held);
+  assert.equal(o.auto_match_pct, d.autoRate);
+  const byName = (a) => [...a].sort((x, y) => x[0].localeCompare(y[0]));
+  assert.deepEqual(byName(problemSummary(items).rows.map((r) => [r.problem, r.invoices])), byName(d.problems));
+  const v = vendorSummary(items, "held");
+  assert.equal(v.series[0].values.reduce((a, b) => a + b, 0), d.held);
+  assert.ok(!v.labels.some((l) => /บริษัท|จำกัด/.test(l)), "ชื่อผู้ขายในกราฟเป็นชื่อสั้น");
+  assert.throws(() => vendorSummary(items, "x"));
+  assert.equal(findInvoices(items, { status: "ไม่ตรง" }).length, d.count.mismatch);
+  assert.deepEqual(findInvoices(items, { problem: "ซ้ำ" }).map((i) => i.id), ["INV-07"]);
+  assert.equal(poSummary(sampleState(AT), items, "po-2569-0105")[0].lines[0].remaining, 4);
+  assert.throws(() => poSummary(sampleState(AT), items, "PO-0000"), /ไม่พบ/);
+});
+
+test("แชทออฟไลน์: ตัวอย่างคำถามตอบได้ และตัวเลขตรงกับข้อมูล", () => {
+  const s = sampleState(AT);
+  const items = evaluate(s);
+  for (const q of INVOICE_EXAMPLES) {
+    const out = answerInvoice(q, items, s);
+    assert.ok(out.answer.length > 30, q);
+    assert.doesNotMatch(out.answer, /ตอบแบบออฟไลน์ได้เฉพาะ/, q);
+  }
+  assert.match(answerInvoice("ยอดพักจ่ายเท่าไหร่", items, s).answer, /62,180\.90 บาท/);
+  assert.equal(answerInvoice("ยอดพักจ่ายเท่าไหร่", items, s).charts[0].type, "horizontal_bar");
+  assert.match(answerInvoice("CT69-0412 ผิดอะไร", items, s).answer, /ราคาสูงกว่า PO[\s\S]*ใบลดหนี้/);
+  assert.match(answerInvoice("inv-05", items, s).answer, /ตรงกับ PO และใบรับสินค้าทุกรายการ/);
+  assert.match(answerInvoice("PO-2569-0105 ครบไหม", items, s).answer, /ค้างรับ 4/);
+  assert.match(answerInvoice("มีใบซ้ำไหม", items, s).answer, /IV-6611-0042/);
+  assert.match(answerInvoice("คลีนพลัส เป็นยังไงบ้าง", items, s).answer, /คลีนพลัส.*2 ใบ ไม่ตรง 2 ใบ/);
+  assert.match(answerInvoice("ราคาทองวันนี้", items, s).answer, /ตอบแบบออฟไลน์ได้เฉพาะ/);
+  assert.match(answerInvoice("ใบไหนราคาผิด", items, s).answer, /พบปัญหาเรื่องราคา 2 ใบ/);
+  assert.match(answerInvoice("สรุป", [], s).answer, /ยังไม่มีใบแจ้งหนี้/);
+});
+
+test("CSV: กันสูตร Excel, ใส่เครื่องหมายคำพูด, BOM และ CRLF", () => {
+  assert.equal(csvCell("=HYPERLINK(\"x\")"), `"'=HYPERLINK(""x"")"`);
+  assert.equal(csvCell("+66"), "'+66");
+  assert.equal(csvCell("-5"), "'-5");
+  assert.equal(csvCell("@SUM"), "'@SUM");
+  assert.equal(csvCell(-5), "-5", "ตัวเลขจริงไม่ถูกแก้");
+  assert.equal(csvCell("a,b"), '"a,b"');
+  assert.equal(csvCell(null), "");
+  const csv = queueCsv(evaluate(sampleState(AT)));
+  assert.ok(csv.startsWith("﻿ref_id,"));
+  assert.equal(csv.split("\r\n").length, 1 + 10 + 1);
+});
+
+test("กระจาย VAT ลงแต่ละรายการ: รวมแล้วเท่ากับ VAT บนใบพอดี", () => {
+  const v = allocateVat([100, 200, 33.33], 23.33);
+  assert.equal(Math.round(v.reduce((a, b) => a + b, 0) * 100), 2333);
+  assert.deepEqual(allocateVat([], null), []);
+  assert.deepEqual(allocateVat([0, 0], 5), [null, null]);
+});
+
+test("ส่งออกตั้งหนี้ ERP: เฉพาะใบที่อนุมัติ หนึ่งแถวต่อรายการ ยอดรวมตรงกับใบ", () => {
+  assert.equal(erpRows(evaluate(sampleState(AT)), DEFAULT_RULES).length, 0, "ยังไม่อนุมัติ = ไม่มีแถว");
+  const s = approvedSample();
+  const items = evaluate(s);
+  const rows = erpRows(items, s.rules);
+  const col = (r, name) => r[ERP_HEADER.indexOf(name)];
+  assert.deepEqual([...new Set(rows.map((r) => col(r, "ref_id")))], ["INV-01", "INV-03"]);
+  for (const id of ["INV-01", "INV-03"]) {
+    const it = items.find((i) => i.id === id);
+    const mine = rows.filter((r) => col(r, "ref_id") === id);
+    assert.equal(mine.length, it.extracted.lines.length);
+    assert.ok(mine.every((r) => col(r, "doc_type") === "AP_INVOICE" && col(r, "item_code")), "ทุกแถวมีรหัสสินค้าจาก PO");
+    assert.equal(r2(mine.reduce((a, r) => a + col(r, "vat_amount"), 0)), it.extracted.vat);
+    assert.equal(r2(mine.reduce((a, r) => a + col(r, "line_total"), 0)), it.extracted.total);
+  }
+  assert.equal(col(rows.find((r) => col(r, "ref_id") === "INV-03"), "approval_note"), "จัดซื้อยืนยันราคาใหม่แล้ว");
+  assert.ok(erpCsv(items, s.rules).split("\r\n")[0].startsWith("﻿doc_type,invoice_no"));
+});
+const r2 = (x) => Math.round(x * 100) / 100;
+import { DEFAULT_RULES } from "../../../public/projects/invoice-matching/lib/match.js";
+
+test("ทำความสะอาดข้อมูลที่ส่งมาให้ MCP: ตัดช่องแปลก จำกัดจำนวน และใช้เกณฑ์ปกติถ้าค่าผิด", () => {
+  const s = sampleState(AT);
+  s.invoices[0].extracted.lines[0].description = "x".repeat(1000);
+  s.invoices[0].extracted.total = "1e99";
+  s.invoices[0].secret = "ไม่ควรผ่าน";
+  s.invoices.push({ ...s.invoices[1] }); // id ซ้ำ ตัดทิ้ง
+  const clean = sanitizeInvoiceState({ ...s, rules: { priceTolPct: 999, vatRate: 7 } });
+  assert.equal(clean.invoices.length, 10);
+  assert.equal(clean.invoices[0].extracted.lines[0].description.length, 200);
+  assert.equal(clean.invoices[0].extracted.total, null);
+  assert.equal(clean.invoices[0].secret, undefined);
+  assert.equal(clean.rules.priceTolPct, DEFAULT_RULES.priceTolPct);
+  assert.throws(() => sanitizeInvoiceState({ invoices: Array(LIMITS.invoices + 1).fill({}) }), /ไม่เกิน/);
+  assert.throws(() => parseInvoiceStatePayload({ state: { invoices: [] } }), /ยังไม่มีใบแจ้งหนี้/);
+  // ข้อมูลที่ผ่านการทำความสะอาดให้ผลตรวจเหมือนเดิม
+  const same = sanitizeInvoiceState(sampleState(AT));
+  assert.deepEqual(evaluate(same).map((i) => i.result.status), evaluate(sampleState(AT)).map((i) => i.result.status));
+});
+
+test("Invoice MCP server: tools ตอบตัวเลขเดียวกับหน้าเว็บ", async () => {
+  const s = approvedSample();
+  const { mcp, close } = await connectInvoice(sanitizeInvoiceState(JSON.parse(JSON.stringify(s))));
+  const call = async (name, args = {}) => { const r = await mcp.callTool({ name, arguments: args }); assert.ok(!r.isError, r.content[0].text); return r.structuredContent; };
+  try {
+    assert.deepEqual((await mcp.listTools()).tools.map((t) => t.name), ["get_overview", "list_invoices", "get_invoice", "vendor_summary", "problem_summary", "po_status"]);
+    const o = await call("get_overview");
+    assert.equal(o.by_state["อนุมัติแล้ว"].invoices, 2);
+    assert.equal(o.held_amount, overview(evaluate(s)).held_amount);
+    const held = await call("list_invoices", { status: "mismatch", state: "pending" });
+    assert.ok(held.invoices.every((r) => r.status === "ไม่ตรง" && r.state === "รอตรวจ"));
+    const inv = await call("get_invoice", { invoice_no: "ct69-0412" });
+    assert.equal(inv.id, "INV-03");
+    assert.equal(inv.note, "จัดซื้อยืนยันราคาใหม่แล้ว");
+    assert.equal(inv.lines[0].po_price, 1850);
+    const v = await call("vendor_summary", { metric: "problems" });
+    assert.equal(v.metric_label, "จำนวน (ใบ)");
+    const po = await call("po_status", { po: "PO-2569-0101" });
+    assert.ok(po.pos[0].lines.every((l) => l.billed === l.ordered), "อนุมัติ INV-01 แล้ว วางบิลครบตาม PO");
+    const miss = await mcp.callTool({ name: "get_invoice", arguments: { id: "INV-99" } });
+    assert.equal(miss.isError, true);
+  } finally {
+    await close();
+  }
+});
+
+test("วงจรถาม AI ของ Invoice: overview -> กราฟ -> คำตอบ", async () => {
+  const requests = [];
+  const script = [
+    { stop_reason: "tool_use", content: [{ type: "tool_use", id: "1", name: "get_overview", input: {} }] },
+    { stop_reason: "tool_use", content: [{ type: "tool_use", id: "2", name: "render_chart", input: { chart_type: "horizontal_bar", title: "ยอดพักจ่ายตามผู้ขาย", source: "vendor_summary", params: { metric: "held" } } }] },
+    { stop_reason: "end_turn", content: [{ type: "text", text: "ไพรม์ออฟฟิศมียอดพักจ่ายสูงสุด" }] },
+  ];
+  const client = { messages: { create: async (req) => { requests.push(structuredClone(req)); return { usage: {}, ...script.shift() }; } } };
+  const { state } = parseInvoiceStatePayload({ state: sampleState(AT) });
+  const out = await askInvoice({ client, state, question: "ยอดพักจ่ายของใครเยอะสุด", model: "claude-haiku-5-5" });
+  assert.equal(out.answer, "ไพรม์ออฟฟิศมียอดพักจ่ายสูงสุด");
+  assert.equal(out.charts[0].metric_label, "ยอดเงิน (บาท)");
+  assert.equal(out.charts[0].series[0].values.reduce((a, b) => a + b, 0), 62180.9);
+  assert.ok(requests[0].tools.some((t) => t.name === "render_chart"));
+  assert.ok(!JSON.stringify(requests[0]).includes("IV-6612-0057"), "Claude ไม่ได้เห็นข้อมูลทั้งก้อนตั้งแต่แรก");
+});

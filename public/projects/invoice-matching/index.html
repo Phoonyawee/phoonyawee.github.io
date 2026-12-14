@@ -29,6 +29,9 @@
     <div class="menu-list">
       <button type="button" id="btnReset">โหลดตัวอย่างใหม่</button>
       <hr>
+      <button type="button" data-export="erp">ส่งออก CSV สำหรับ ERP</button>
+      <button type="button" data-export="queue">ส่งออกสถานะทั้งคิว (CSV)</button>
+      <hr>
       <button type="button" id="btnClear" class="danger">ล้างข้อมูลทั้งหมด</button>
     </div>
   </details>
@@ -56,6 +59,19 @@
         </table>
       </div>
       <p class="hint empty-note" id="queueEmpty" hidden>ไม่มีใบแจ้งหนี้ตามตัวกรองนี้</p>
+    </section>
+
+    <section class="card chat">
+      <div class="card-head">
+        <h2>ถามเกี่ยวกับคิวนี้</h2>
+        <span id="chatMode" class="hint">ออฟไลน์ · ไม่เสียค่า AI</span>
+      </div>
+      <form id="askForm">
+        <input id="question" maxlength="500" autocomplete="off" placeholder="เช่น ผู้ขายรายไหนมีปัญหาบ่อยสุด" required>
+        <button id="askBtn" class="btn">ถาม</button>
+      </form>
+      <div class="chips" id="examples"></div>
+      <div id="conversation" aria-live="polite"></div>
     </section>
   </section>
 
@@ -137,6 +153,19 @@
       <div id="statusBar"></div>
     </section>
     <div class="grid" id="reportCharts"></div>
+    <section class="card export">
+      <div class="card-head"><h2>ส่งออกข้อมูล</h2><p class="hint">ไฟล์ CSV เปิดด้วย Excel ได้ (UTF-8)</p></div>
+      <div class="export-grid">
+        <div>
+          <p><b>ตั้งหนี้เข้า ERP</b> เฉพาะใบที่อนุมัติแล้ว หนึ่งแถวต่อหนึ่งรายการสินค้า พร้อมรหัสสินค้าจาก PO และ VAT ที่กระจายลงแต่ละรายการ</p>
+          <button type="button" class="btn" data-export="erp">ส่งออก CSV สำหรับ ERP <span id="erpCount"></span></button>
+        </div>
+        <div>
+          <p><b>สถานะทั้งคิว</b> ทุกใบ พร้อมผลตรวจ ประเด็น และเหตุผล ใช้ตรวจย้อนหลังหรือส่งต่อฝ่ายจัดซื้อ</p>
+          <button type="button" class="btn ghost" data-export="queue">ส่งออกสถานะทั้งคิว</button>
+        </div>
+      </div>
+    </section>
     <section class="card">
       <div class="card-head"><h2>บันทึกการทำงาน</h2><p class="hint">ใครทำอะไรกับใบไหน ล่าสุดอยู่บน</p></div>
       <div class="table-wrap tall">

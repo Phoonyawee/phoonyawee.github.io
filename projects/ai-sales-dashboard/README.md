@@ -9,6 +9,7 @@ backend ตัวนี้ให้บริการสามโปรเจก
 - `/api/opd/ask` OPD Flow Dashboard: ทุกคำถามสร้าง OPD MCP server ในหน่วยความจำจากตารางที่เบราว์เซอร์ส่งมา ตอบเสร็จแล้วทิ้ง
 - `/api/invoice/extract` AI Invoice Matching: Claude อ่านใบแจ้งหนี้จาก PDF/รูป (structured outputs ตาม JSON schema) แล้วหน้าเว็บตรวจกับ PO ต่อเอง
 - `/api/invoice/email` AI Invoice Matching: Claude ร่างอีเมลถึงผู้ขายจากประเด็นที่ระบบตรวจพบ
+- `/api/invoice/ask` AI Invoice Matching: แชทถามเรื่องคิวใบแจ้งหนี้ ผ่าน Invoice MCP server (หน้าเว็บส่งคิวมาด้วย ไม่ส่งไฟล์และประวัติ)
 
 ข้อมูล: ยอดขายจำลองปี 2026 จากไฟล์ `sales_data_2026.xlsx` (10,678 รายการ, 4 สาขา, 4 หมวด, 13 สินค้า, 10 พนักงาน)
 
@@ -69,11 +70,15 @@ backend ตัวนี้ให้บริการสามโปรเจก
 | `backend/agent.js` | วงจรถาม Claude ที่ใช้ร่วมกัน: ส่ง tools, รัน tool ผ่าน MCP, `render_chart`, วนจนได้คำตอบ |
 | `backend/sales.js` / `backend/opd.js` | system prompt, tools และกราฟของแต่ละโปรเจกต์ |
 | `backend/invoice.js` | อ่านใบแจ้งหนี้ (PDF เป็น document, รูปเป็น image) และร่างอีเมล ด้วย structured outputs ตรวจชนิด/ขนาด/หัวไฟล์ก่อนส่ง |
+| `mcp-server/invoice-server.js` | MCP server Invoice: tools `get_overview`, `list_invoices`, `get_invoice`, `vendor_summary`, `problem_summary`, `po_status` (ตรวจด้วย `match.js` และสรุปด้วย `insights.js` ตัวเดียวกับหน้าเว็บ) |
+| `public/projects/invoice-matching/lib/insights.js` | สรุปคิวสำหรับแชท: ภาพรวม ประเด็น รายผู้ขาย สถานะ PO ใช้ทั้งโหมดออฟไลน์และ MCP |
+| `public/projects/invoice-matching/lib/invoice-assistant.js` | แชทโหมดออฟไลน์ (สคริปต์ ไม่เรียก AI) |
+| `public/projects/invoice-matching/lib/erp-export.js` | ส่งออก CSV ตั้งหนี้เข้า ERP (เฉพาะใบที่อนุมัติ กระจาย VAT ลงแต่ละรายการ) และสถานะทั้งคิว: UTF-8 + BOM, กัน CSV injection |
 | `public/projects/invoice-matching/lib/extract.js` | JSON schema, prompt และการทำความสะอาดผลที่ AI อ่าน (วันที่ พ.ศ. → ค.ศ., ตัวเลขมีจุลภาค ฯลฯ) |
 | `public/projects/invoice-matching/lib/match.js` | 3-way matching (ราคา จำนวน VAT เลขผู้เสียภาษี ใบซ้ำ) ใช้ทั้งเบราว์เซอร์และ test |
 | `scripts/make-invoices.cjs` | สร้างใบแจ้งหนี้ตัวอย่าง (PDF + รูปถ่าย + ภาพตัวอย่าง) จากข้อมูลสมมติด้วย Playwright |
 | `backend/quota.js` | โควตาวันละ/เดือนละ ต่อโปรเจกต์ (หน่วยความจำ หรือ Upstash Redis) |
-| `backend/server.js` | Express: `/api/status`, `/api/unlock`, `/api/ask`, `/api/opd/ask`, `/api/invoice/extract`, `/api/invoice/email`, CORS, เสิร์ฟหน้าเว็บ |
+| `backend/server.js` | Express: `/api/status`, `/api/unlock`, `/api/ask`, `/api/opd/ask`, `/api/invoice/extract`, `/api/invoice/email`, `/api/invoice/ask`, CORS, เสิร์ฟหน้าเว็บ |
 | `scripts/keyword-hash.js` | สร้าง `keywordHash` ของคีย์เวิร์ดเปิดโหมด AI |
 | `scripts/import-xlsx.js` | แปลง Excel เป็น `data/sales.json` |
 | `test/*.test.js` | ทดสอบวงจร AI ด้วย Claude จำลอง (ไม่ต้องมี API key), โควตา, OPD MCP server, โหมดออฟไลน์ |
