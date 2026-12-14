@@ -87,7 +87,10 @@ export function vendorSummary(items, metric = "held") {
     m.set(k, e);
   }
   const value = (e) => (metric === "held" ? e.held : metric === "total" ? e.total : metric === "invoices" ? e.invoices : e.mismatch);
-  const rows = [...m.values()].map((e) => ({ ...e, total: r2(e.total), held: r2(e.held) })).sort((a, b) => value(b) - value(a) || b.invoices - a.invoices);
+  // เท่ากัน: รายที่ใบผิดเป็นสัดส่วนสูงกว่ามาก่อน (ผิด 2 จาก 2 ใบ น่าห่วงกว่า 2 จาก 3 ใบ)
+  const rows = [...m.values()]
+    .map((e) => ({ ...e, total: r2(e.total), held: r2(e.held), mismatch_pct: Math.round((e.mismatch / e.invoices) * 100) }))
+    .sort((a, b) => value(b) - value(a) || b.mismatch_pct - a.mismatch_pct || b.invoices - a.invoices);
   return {
     rows,
     labels: rows.map((r) => shortVendor(r.vendor)),

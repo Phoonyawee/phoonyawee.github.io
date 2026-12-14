@@ -145,9 +145,13 @@ export function answerInvoice(q, items, state) {
   if (/ผู้ขาย|vendor|ซัพพลายเออร์|supplier|เจ้าไหน|รายไหน/i.test(text)) {
     const v = vendorSummary(items, "problems");
     const top = v.rows[0];
+    const tied = v.rows.filter((r) => r.mismatch === top.mismatch);
+    const head = tied.length > 1
+      ? `${tied.length} รายมีใบไม่ตรงเท่ากัน รายละ ${top.mismatch} ใบ ที่น่าห่วงสุดคือ **${shortVendor(top.vendor)}** เพราะผิด ${top.mismatch} จาก ${top.invoices} ใบ (${top.mismatch_pct}%) ประเด็น: ${Object.keys(top.problems).join(", ")}`
+      : `**${top.vendor}** มีใบไม่ตรงมากที่สุด ${top.mismatch} จาก ${top.invoices} ใบ (${Object.keys(top.problems).join(", ")})`;
     return {
       answer: top.mismatch
-        ? `**${top.vendor}** มีใบไม่ตรงมากที่สุด ${top.mismatch} จาก ${top.invoices} ใบ (${Object.keys(top.problems).join(", ")})\n${v.rows.map((r) => `- ${shortVendor(r.vendor)}: ไม่ตรง ${r.mismatch}/${r.invoices} ใบ${r.held ? ` พักจ่าย ${baht(r.held)} บาท` : ""}`).join("\n")}`
+        ? `${head}\n${v.rows.map((r) => `- ${shortVendor(r.vendor)}: ไม่ตรง ${r.mismatch}/${r.invoices} ใบ${r.held ? ` พักจ่าย ${baht(r.held)} บาท` : ""}`).join("\n")}`
         : "ทุกผู้ขายไม่มีใบที่ไม่ตรงเลย",
       charts: [chart("horizontal_bar", "ใบที่ไม่ตรงตามผู้ขาย", v)],
       steps: [],

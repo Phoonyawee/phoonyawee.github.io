@@ -312,6 +312,9 @@ test("สรุปสำหรับแชท: ภาพรวม ประเ�
   assert.equal(v.series[0].values.reduce((a, b) => a + b, 0), d.held);
   assert.ok(!v.labels.some((l) => /บริษัท|จำกัด/.test(l)), "ชื่อผู้ขายในกราฟเป็นชื่อสั้น");
   assert.throws(() => vendorSummary(items, "x"));
+  const p = vendorSummary(items, "problems");
+  assert.deepEqual(p.rows.slice(0, 3).map((r) => [r.mismatch, r.mismatch_pct]), [[2, 100], [2, 67], [2, 67]], "เท่ากัน: ผิดทุกใบมาก่อน");
+  assert.match(p.rows[0].vendor, /คลีนพลัส/);
   assert.equal(findInvoices(items, { status: "ไม่ตรง" }).length, d.count.mismatch);
   assert.deepEqual(findInvoices(items, { problem: "ซ้ำ" }).map((i) => i.id), ["INV-07"]);
   assert.equal(poSummary(sampleState(AT), items, "po-2569-0105")[0].lines[0].remaining, 4);
@@ -334,6 +337,7 @@ test("แชทออฟไลน์: ตัวอย่างคำถามต
   assert.match(answerInvoice("มีใบซ้ำไหม", items, s).answer, /IV-6611-0042/);
   assert.match(answerInvoice("คลีนพลัส เป็นยังไงบ้าง", items, s).answer, /คลีนพลัส.*2 ใบ ไม่ตรง 2 ใบ/);
   assert.match(answerInvoice("ราคาทองวันนี้", items, s).answer, /ตอบแบบออฟไลน์ได้เฉพาะ/);
+  assert.match(answerInvoice("ผู้ขายรายไหนมีปัญหาบ่อยสุด", items, s).answer, /3 รายมีใบไม่ตรงเท่ากัน.*คลีนพลัส เคมีคอล\*\* เพราะผิด 2 จาก 2 ใบ \(100%\)/);
   assert.match(answerInvoice("ใบไหนราคาผิด", items, s).answer, /พบปัญหาเรื่องราคา 2 ใบ/);
   assert.match(answerInvoice("สรุป", [], s).answer, /ยังไม่มีใบแจ้งหนี้/);
 });
