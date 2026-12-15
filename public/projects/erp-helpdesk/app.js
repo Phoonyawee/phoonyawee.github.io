@@ -12,6 +12,9 @@ import {
 import { chartCard, destroyIn, registerEntities } from "./charts.js";
 import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
 import { ticketForAi, conversationForAi, MAX_IMAGE_BYTES, MAX_IMAGES } from "./lib/ai-prompts.js";
+import { helpdeskPayload } from "./lib/insights.js";
+import { answerHelpdesk, HELPDESK_EXAMPLES } from "./lib/helpdesk-assistant.js";
+import { ticketsCsv, kbCsv, localTime } from "./lib/export.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -111,7 +114,7 @@ function render() {
   const tab = page === "t" ? "queue" : page;
   $$(".tabs a").forEach((a) => (a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   $$(".view").forEach((v) => { v.hidden = true; });
-  const views = { queue: renderQueue, t: renderTicket, new: renderNew, kb: renderKb, report: renderReport };
+  const views = { queue: renderQueue, t: renderTicket, new: renderNew, kb: renderKb, report: renderReport, ask: renderAsk };
   const view = views[page] ? page : "queue";
   $(`#view-${view === "t" ? "ticket" : view}`).hidden = false;
   views[view](items, arg, t);
@@ -594,6 +597,10 @@ function renderReport(items, _arg, t) {
       </section>
     </div>
     <section class="card">
+      <div class="card-head"><h2>ส่งออกข้อมูล</h2><p class="hint">ไฟล์ CSV เปิดด้วย Excel ภาษาไทยได้ เวลาเป็นเวลาไทย SLA เป็นนาทีทำการ ไม่มีอีเมลผู้แจ้ง</p></div>
+      <div class="export-row"><button type="button" class="btn" data-export="tickets">เรื่องทั้งหมดพร้อม SLA (${r.total} เรื่อง)</button><button type="button" class="btn ghost" data-export="kb">คลังความรู้ (${state.kb.length} บทความ)</button></div>
+    </section>
+    <section class="card">
       <details><summary><h2>ประวัติการทำงานล่าสุด</h2></summary>
         <ul class="log" style="margin-top:12px">${r.log.slice(0, 60).map((e) => `<li><time>${esc(when(e.at))}</time><a href="#t/${e.id}">${e.id}</a><span>${esc(logText(e))}</span></li>`).join("")}</ul>
       </details>
@@ -658,8 +665,10 @@ setInterval(() => {
 // AI แค่เสนอ: คัดแยก (ยังต้องกดยืนยัน), ร่างคำตอบ (ใส่ในช่องตอบให้แก้ก่อนส่ง), ร่างบทความ (ใส่ในฟอร์มให้ตรวจก่อนบันทึก)
 const cfg = window.AI_DASHBOARD_CONFIG || {};
 const aiBusy = new Set();
+const chatHistory = []; // บทสนทนาโหมด AI ล่าสุด (ส่งไปเป็น history ไม่เกิน 6 ข้อความ)
 let wasActive = null;
 const ai = createAiMode({ apiBase: cfg.apiBase, project: "helpdesk", keywordHash: cfg.keywordHash, onChange: () => {
+  if (!ai.active) chatHistory.length = 0;
   updateAiUi();
   if (wasActive !== null && wasActive !== ai.active) render();
   wasActive = ai.active;
@@ -735,6 +744,7 @@ function updateAiUi() {
   const pill = $("#aiPill");
   pill.className = `pill ${ai.active ? "on" : "off"}`;
   pill.textContent = ai.active ? `AI · ${modelName(ai.model)}${ai.status ? ` · ${remainingText(ai.status)}` : ""}` : "โหมดออฟไลน์";
+  updateChatMode();
 }
 function openAiDialog() {
   const on = ai.active;
@@ -759,6 +769,119 @@ $("#aiForm").addEventListener("submit", async (e) => {
   $("#aiDialog").close();
   toast(`เปิดโหมด AI แล้ว · ${remainingText(ai.status)}`);
 });
+// ---------- ถามผู้ช่วย ----------
+// ปกติตอบแบบออฟไลน์ (lib/helpdesk-assistant.js) พิมพ์คีย์เวิร์ดหรือเปิดโหมด AI เพื่อให้ Claude ตอบผ่าน Helpdesk MCP server
+// โหมด AI ส่งคิวงานไปพร้อมคำถาม (helpdeskPayload: ตัดชื่อ/อีเมลผู้แจ้ง ไม่ส่งรูป) backend คำนวณแล้วทิ้ง ไม่เก็บ
+function renderAsk() { updateChatMode(); }
+function updateChatMode() {
+  $("#chatMode").textContent = ai.active ? "AI จริง · วิเคราะห์ผ่าน MCP server" : "ออฟไลน์ · ไม่เสียค่า AI";
+  $("#chatNote").textContent = ai.active
+    ? "โหมด AI ส่งคิวงานไปกับคำถาม (หัวเรื่อง รายละเอียด แผนก สถานะ และบทสนทนา) ไม่ส่งชื่อ อีเมลผู้แจ้ง และรูปที่แนบ ไม่ได้เก็บไว้ ใช้โควตาเดียวกับการคัดแยกและร่างคำตอบ"
+    : "โหมดออฟไลน์ตอบคำถามที่พบบ่อยด้วยสคริปต์จากข้อมูลบนหน้านี้ อยากถามแบบอิสระให้ AI วิเคราะห์ พิมพ์คีย์เวิร์ดในช่องถาม หรือกดปุ่มโหมดด้านบน";
+}
+$("#examples").innerHTML = HELPDESK_EXAMPLES.map((q) => `<button type="button">${esc(q)}</button>`).join("");
+$("#examples").addEventListener("click", (e) => {
+  if (e.target.tagName !== "BUTTON") return;
+  $("#question").value = e.target.textContent;
+  $("#askForm").requestSubmit();
+});
+
+/** ข้อความคำตอบ: **ตัวหนา** และลิงก์เลขที่เรื่อง/บทความที่มีอยู่จริง */
+function richText(t) {
+  const tickets = new Set(state.tickets.map((x) => x.id)), kbs = new Set(state.kb.map((a) => a.id));
+  return esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(?<![\w-])(TK-\d{4}|KB-\d{2,3})(?![\w-])/g, (m) => (tickets.has(m) ? `<a href="#t/${m}">${m}</a>` : kbs.has(m) ? `<a href="#kb/${m}">${m}</a>` : m));
+}
+function bubble(cls, html) {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.innerHTML = html;
+  $("#conversation").append(el);
+  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  return el;
+}
+function showAnswer(el, res, stepsLabel, tag) {
+  el.className = "msg-a";
+  el.innerHTML = `${tag ? `<div class="mode-tag">${esc(tag)}</div>` : ""}<div class="text">${richText(res.answer)}</div>`;
+  if (res.charts?.length) {
+    const box = document.createElement("div");
+    box.className = "charts";
+    for (const c of res.charts) registerEntities(c.series.map((s) => s.name));
+    box.append(...res.charts.map((c) => chartCard({ ...c, integer: c.integer ?? !/%/.test(c.metric_label || "") })));
+    el.append(box);
+  }
+  if (res.steps?.length) {
+    const steps = res.steps.map((x) => `<li><b>${esc(x.tool)}</b> <code>${esc(JSON.stringify(x.input))}</code></li>`).join("");
+    el.insertAdjacentHTML("beforeend", `<details class="steps"><summary>${stepsLabel} ${res.steps.length} ครั้ง</summary><ol>${steps}</ol></details>`);
+  }
+}
+const OFFLINE_TAG = "ออฟไลน์ · ตอบด้วยสคริปต์จากข้อมูลบนหน้านี้ ไม่ได้เรียก AI";
+const answerOffline = (el, q, note) => {
+  const t = now();
+  showAnswer(el, answerHelpdesk(q, evaluate(state, t), state, t), "สคริปต์คำนวณ", note ? `${note} · ${OFFLINE_TAG}` : OFFLINE_TAG);
+};
+
+$("#askForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("#question").value.trim();
+  if (!q || $("#askBtn").disabled) return;
+  bubble("msg-q", esc(q));
+  $("#question").value = "";
+  $("#askBtn").disabled = true;
+  try {
+    if (await ai.isKeyword(q)) {
+      if (ai.active) { bubble("msg-a", `<div class="text">เปิดโหมด AI อยู่แล้ว (${esc(remainingText(ai.status))}) พิมพ์คำถามได้เลย</div>`); return; }
+      const el = bubble("msg-a", `<div class="text thinking">กำลังเชื่อมต่อ AI (ถ้าเซิร์ฟเวอร์หลับอยู่ อาจใช้เวลาเกือบ 1 นาที)</div>`);
+      const r = await ai.unlock(q);
+      if (!r.ok) { el.className = "msg-a error"; el.innerHTML = `<div class="text">${esc(r.message)}</div>`; return; }
+      el.innerHTML = `<div class="text">เปิดโหมด AI จริงแล้ว: <strong>${esc(modelName(ai.model))}</strong> ตอบผ่าน Helpdesk MCP server
+${esc(remainingText(ai.status))} ใช้โควตาเดียวกับการคัดแยกและร่างคำตอบ</div>`;
+      return;
+    }
+    if (!ai.active) return answerOffline(bubble("msg-a", ""), q);
+
+    const el = bubble("msg-a", `<div class="text thinking">AI กำลังดูคิวงาน</div>`);
+    const r = await ai.ask("/api/helpdesk/ask", { question: q, history: chatHistory, state: helpdeskPayload(state, now()) });
+    if (r.ok) {
+      showAnswer(el, r.data, "AI เรียก MCP tools", `${modelName(r.data.model || ai.model)} · ${remainingText(r.data.quota)}`);
+      chatHistory.push({ role: "user", text: q }, { role: "assistant", text: r.data.answer });
+      if (chatHistory.length > 6) chatHistory.splice(0, chatHistory.length - 6);
+    } else if (r.full) {
+      chatHistory.length = 0;
+      answerOffline(el, q, r.error);
+    } else {
+      el.className = "msg-a error";
+      el.innerHTML = `<div class="text">${esc(r.error)}</div>`;
+    }
+  } finally {
+    $("#askBtn").disabled = false;
+  }
+});
+
+// ---------- ส่งออก CSV ----------
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-export]");
+  if (!b) return;
+  closeMenu();
+  const t = now();
+  const items = evaluate(state, t);
+  const day = localTime(t).slice(0, 10);
+  if (b.dataset.export === "tickets") {
+    if (!items.length) { toast("ยังไม่มีเรื่องให้ส่งออก"); return; }
+    download(`helpdesk-tickets-${day}.csv`, ticketsCsv(sortQueue(items)));
+    toast(`ส่งออก ${items.length} เรื่องแล้ว`);
+  } else {
+    download(`helpdesk-kb-${day}.csv`, kbCsv(state.kb, items));
+    toast(`ส่งออก ${state.kb.length} บทความแล้ว`);
+  }
+});
+
 initQueueFilters();
 initNewForm();
 render();

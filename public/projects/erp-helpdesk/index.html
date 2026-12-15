@@ -22,6 +22,7 @@
     <a href="#new" data-tab="new">แจ้งเรื่องใหม่</a>
     <a href="#kb" data-tab="kb">คลังความรู้</a>
     <a href="#report" data-tab="report">SLA และรายงาน</a>
+    <a href="#ask" data-tab="ask">ถามผู้ช่วย</a>
   </nav>
   <span class="clock" id="clock" title="เวลาที่ใช้คำนวณ SLA"></span>
   <button type="button" class="pill off" id="aiPill" aria-haspopup="dialog">โหมดออฟไลน์</button>
@@ -30,6 +31,9 @@
     <div class="menu-list">
       <button type="button" data-advance="60">เลื่อนเวลา +1 ชั่วโมงทำการ</button>
       <button type="button" data-advance="540">เลื่อนเวลา +1 วันทำการ</button>
+      <hr>
+      <button type="button" data-export="tickets">ส่งออกเรื่องทั้งหมดพร้อม SLA (CSV)</button>
+      <button type="button" data-export="kb">ส่งออกคลังความรู้ (CSV)</button>
       <hr>
       <button type="button" id="btnReset">โหลดตัวอย่างใหม่</button>
       <button type="button" id="btnClear" class="danger">ล้างข้อมูลทั้งหมด</button>
@@ -93,6 +97,23 @@
   <!-- รายงาน -->
   <section id="view-report" class="view" hidden></section>
 
+  <!-- ถามผู้ช่วย -->
+  <section id="view-ask" class="view" hidden>
+    <section class="card chat">
+      <div class="card-head">
+        <h2>ถามเกี่ยวกับคิวงาน</h2>
+        <span id="chatMode" class="hint">ออฟไลน์ · ไม่เสียค่า AI</span>
+      </div>
+      <form id="askForm">
+        <input id="question" maxlength="500" autocomplete="off" placeholder="เช่น เรื่องไหนเกิน SLA บ้าง" required>
+        <button id="askBtn" class="btn">ถาม</button>
+      </form>
+      <div class="chips" id="examples"></div>
+      <div id="conversation" aria-live="polite"></div>
+      <p class="hint chat-note" id="chatNote"></p>
+    </section>
+  </section>
+
   <footer class="foot">
     ข้อมูลตัวอย่างทั้งหมดเป็นเรื่องสมมติ (บริษัท นพเก้า อินดัสทรี และระบบ NK-ERP ไม่มีอยู่จริง) · ข้อมูลที่บันทึกอยู่ในเบราว์เซอร์นี้เท่านั้น<br>
     SLA นับเฉพาะเวลาทำการ จ.–ศ. 8:30–17:30 ไม่นับวันหยุด และหยุดนับเวลาแก้ไขระหว่างรอข้อมูลจากผู้แจ้ง
@@ -130,7 +151,7 @@
   <form method="dialog" id="aiForm">
     <h2>โหมด AI</h2>
     <div id="aiOff">
-      <p class="hint">ให้ Claude คัดแยกเรื่องโดยอ่านภาพหน้าจอที่แนบมาด้วย ร่างคำตอบถึงผู้แจ้ง และร่างบทความคลังความรู้ ใช้ได้วันละ 10 ครั้ง (นับทุกครั้งที่เรียก AI ถ้า AI ทำไม่สำเร็จจะไม่นับ)</p>
+      <p class="hint">ให้ Claude คัดแยกเรื่องโดยอ่านภาพหน้าจอที่แนบมาด้วย ร่างคำตอบถึงผู้แจ้ง ร่างบทความคลังความรู้ และตอบคำถามเรื่องคิวงานผ่าน MCP server ใช้ได้วันละ 10 ครั้ง (นับทุกครั้งที่เรียก AI ถ้า AI ทำไม่สำเร็จจะไม่นับ)</p>
       <label class="wide">คีย์เวิร์ด <input name="keyword" autocomplete="off" placeholder="พิมพ์คีย์เวิร์ดเพื่อเปิดโหมด AI"></label>
     </div>
     <div id="aiOn" hidden>

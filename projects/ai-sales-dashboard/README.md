@@ -13,6 +13,7 @@ backend ตัวนี้ให้บริการสามโปรเจก
 - `/api/helpdesk/triage` AI ERP Helpdesk: Claude คัดแยกเรื่อง (โมดูล หมวด ความเร่งด่วน) โดยอ่านภาพหน้าจอที่แนบด้วย (structured outputs) ผู้รับผิดชอบคำนวณจากโมดูล ไม่ให้ AI เลือกคน
 - `/api/helpdesk/reply` AI ERP Helpdesk: ร่างคำตอบถึงผู้แจ้งจากบทสนทนาและบทความคลังความรู้ (ใส่ในช่องตอบให้แก้ก่อนส่ง)
 - `/api/helpdesk/kb` AI ERP Helpdesk: ร่างบทความคลังความรู้จากเรื่องที่แก้แล้ว (ตัดชื่อคน เลขเอกสาร)
+- `/api/helpdesk/ask` AI ERP Helpdesk: แชทถามเรื่องคิวงาน SLA ภาระงานของทีม และวิธีแก้ปัญหา ผ่าน Helpdesk MCP server (กราฟด้วย render_chart)
 
 ข้อมูล: ยอดขายจำลองปี 2026 จากไฟล์ `sales_data_2026.xlsx` (10,678 รายการ, 4 สาขา, 4 หมวด, 13 สินค้า, 10 พนักงาน)
 
@@ -81,7 +82,11 @@ backend ตัวนี้ให้บริการสามโปรเจก
 | `public/projects/invoice-matching/lib/match.js` | 3-way matching (ราคา จำนวน VAT เลขผู้เสียภาษี ใบซ้ำ) ใช้ทั้งเบราว์เซอร์และ test |
 | `scripts/make-invoices.cjs` | สร้างใบแจ้งหนี้ตัวอย่าง (PDF + รูปถ่าย + ภาพตัวอย่าง) จากข้อมูลสมมติด้วย Playwright |
 | `backend/quota.js` | โควตาวันละ/เดือนละ ต่อโปรเจกต์ (หน่วยความจำ หรือ Upstash Redis) |
-| `backend/helpdesk.js` | Helpdesk: คัดแยก (รูปหน้าจอไม่เกิน 3 รูป รวม 5 MB), ร่างคำตอบ, ร่างบทความ ด้วย structured outputs |
+| `backend/helpdesk.js` | Helpdesk: คัดแยก (รูปหน้าจอไม่เกิน 3 รูป รวม 5 MB), ร่างคำตอบ, ร่างบทความ ด้วย structured outputs และแชทผ่าน MCP (`askHelpdesk`) |
+| `mcp-server/helpdesk-server.js` | MCP server Helpdesk: tools `get_overview`, `list_tickets`, `get_ticket`, `module_summary`, `agent_summary`, `sla_summary`, `recurring_problems`, `daily_trend`, `search_kb` (คำนวณ SLA ด้วย `sla.js` และสรุปด้วย `insights.js` ตัวเดียวกับหน้าเว็บ ไม่รับชื่อ/อีเมลผู้แจ้ง) |
+| `public/projects/erp-helpdesk/lib/insights.js` | Helpdesk: สรุปคิวสำหรับแชท (ภาพรวม ค้นหาเรื่อง รายโมดูล รายคน SLA ปัญหาซ้ำ แนวโน้ม) และ `helpdeskPayload` ข้อมูลที่ส่งให้ backend (ตัดชื่อ/อีเมลผู้แจ้ง ไม่ส่งรูป) |
+| `public/projects/erp-helpdesk/lib/helpdesk-assistant.js` | Helpdesk: แชทโหมดออฟไลน์ (สคริปต์ ไม่เรียก AI) |
+| `public/projects/erp-helpdesk/lib/export.js` | Helpdesk: ส่งออก CSV เรื่องทั้งหมดพร้อม SLA (นาทีทำการ) และคลังความรู้: UTF-8 + BOM, กัน CSV injection, ไม่มีอีเมลผู้แจ้ง |
 | `public/projects/erp-helpdesk/lib/ai-prompts.js` | Helpdesk: schema, prompt, ตรวจข้อมูลจากเบราว์เซอร์ (ไม่รับชื่อ/อีเมลผู้แจ้ง) และทำความสะอาดผลของ AI |
 | `backend/server.js` | Express: `/api/status`, `/api/unlock`, `/api/ask`, `/api/opd/ask`, `/api/invoice/*`, `/api/helpdesk/*`, CORS, เสิร์ฟหน้าเว็บ |
 | `scripts/keyword-hash.js` | สร้าง `keywordHash` ของคีย์เวิร์ดเปิดโหมด AI |
@@ -137,7 +142,7 @@ claude mcp add sales -- node /path/to/phoonyawee.github.io/projects/ai-sales-das
   เปลี่ยนเป็นโมเดลอื่นได้ด้วย `CLAUDE_MODEL` (โมเดลที่ไม่ใช่ Haiku จะเปิด server-side fallback ให้เอง)
 - OPD: รับเฉพาะช่องเลขคิว คลินิก ประเภท สิทธิ์ เวลา และผลลัพธ์ แถวที่ผิดถูกตัดทิ้ง ไม่บันทึกและไม่ log ข้อมูลคนไข้
 - Invoice: ไฟล์ไม่เกิน 5 MB ชนิด PDF/JPG/PNG/WEBP และหัวไฟล์ต้องตรงกับชนิด ส่งให้ Claude อ่านแล้วทิ้ง ไม่บันทึกไฟล์
-- Helpdesk: ไม่ส่งชื่อหรืออีเมลผู้แจ้งให้ AI (บทสนทนาระบุแค่บทบาท), ข้อความใน ticket อยู่ในแท็กข้อมูลและแปลง `<` `>` กันปิดแท็กเอง, AI ตั้งธงเมื่อข้อความพยายามสั่ง AI; ผลทุกอย่างเป็นข้อเสนอ คนต้องยืนยัน
+- Helpdesk: ไม่ส่งชื่อหรืออีเมลผู้แจ้งให้ AI (บทสนทนาระบุแค่บทบาท), ข้อความใน ticket อยู่ในแท็กข้อมูลและแปลง `<` `>` กันปิดแท็กเอง, AI ตั้งธงเมื่อข้อความพยายามสั่ง AI; ผลทุกอย่างเป็นข้อเสนอ คนต้องยืนยัน; แชทส่งคิวงานไปพร้อมคำถาม (ไม่มีชื่อ อีเมล และรูป) MCP server ตรวจซ้ำและทิ้งหลังตอบ
   1 เอกสาร = 1 โควตา, 1 อีเมล = 1 โควตา (effort low) ข้อความบนเอกสารถือเป็นข้อมูล ไม่ใช่คำสั่ง และผลถูกบังคับให้ตรง schema
   ตัวเลขที่ AI อ่านได้ไม่ถูกเชื่อทันที หน้าเว็บตรวจยอด VAT และเลขผู้เสียภาษีซ้ำเสมอ ช่องที่ AI ไม่แน่ใจจะขึ้นเตือนให้ตรวจกับเอกสาร
 - prompt ระบบและรายการ tools เหมือนเดิมทุกครั้ง จึงใช้ prompt caching ลดค่าใช้จ่ายได้

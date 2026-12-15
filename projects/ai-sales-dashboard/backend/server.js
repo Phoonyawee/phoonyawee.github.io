@@ -9,7 +9,7 @@ import { MODEL } from "./agent.js";
 import { createSalesProject } from "./sales.js";
 import { parseOpdPayload, askOpd } from "./opd.js";
 import { parseExtractPayload, parseEmailPayload, parseInvoiceStatePayload, extractInvoice, draftEmail, askInvoice, UserFacingError } from "./invoice.js";
-import { parseTriagePayload, parseReplyPayload, parseKbPayload, aiTriage, aiReply, aiKbDraft } from "./helpdesk.js";
+import { parseTriagePayload, parseReplyPayload, parseKbPayload, parseHelpdeskStatePayload, aiTriage, aiReply, aiKbDraft, askHelpdesk } from "./helpdesk.js";
 import { createQuota, storeFromEnv } from "./quota.js";
 import { normalizeKeyword } from "../../../public/projects/ai-sales-dashboard/lib/ai-mode.js";
 
@@ -62,6 +62,7 @@ app.use("/api", (req, res, next) => {
 const small = express.json({ limit: "32kb" });
 const large = express.json({ limit: "600kb" }); // OPD ส่งตารางคนไข้มาด้วย, invoice ส่งคิวใบแจ้งหนี้
 const upload = express.json({ limit: "7mb" }); // ไฟล์ใบแจ้งหนี้ (base64) ไม่เกิน 5 MB
+const queue = express.json({ limit: "2mb" }); // helpdesk ส่งคิวงานทั้งหมด (ไม่เกิน 300 เรื่อง) มาพร้อมคำถาม
 
 const projectOf = (req) => (PROJECTS.includes(req.query.project || req.body?.project) ? req.query.project || req.body.project : null);
 
@@ -153,6 +154,7 @@ app.post("/api/invoice/email", small, aiRoute("invoice", (req) => parseEmailPayl
 app.post("/api/helpdesk/triage", upload, aiRoute("helpdesk", (req) => parseTriagePayload(req.body), (o) => aiTriage(o), (out) => `triage ${out.triage.module}/${out.triage.priority}`));
 app.post("/api/helpdesk/reply", large, aiRoute("helpdesk", (req) => parseReplyPayload(req.body), (o) => aiReply(o), () => "reply"));
 app.post("/api/helpdesk/kb", large, aiRoute("helpdesk", (req) => parseKbPayload(req.body), (o) => aiKbDraft(o), () => "kb"));
+app.post("/api/helpdesk/ask", queue, askRoute("helpdesk", (req) => parseHelpdeskStatePayload(req.body), (o) => askHelpdesk(o)));
 app.use("/api", (err, req, res, next) => {
   if (err?.type === "entity.too.large") return res.status(413).json({ error: "ข้อมูลที่ส่งมาใหญ่เกินไป" });
   next(err);
