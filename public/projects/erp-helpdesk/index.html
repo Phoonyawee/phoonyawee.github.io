@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI ERP Helpdesk</title>
+<meta name="description" content="ระบบรับแจ้งปัญหา ERP ภายในบริษัท คัดแยกเรื่องอัตโนมัติ ติดตาม SLA และคลังความรู้ ข้อมูลตัวอย่างสมมติทั้งหมด ข้อมูลอยู่ในเบราว์เซอร์เท่านั้น">
+<link rel="preload" href="fonts/noto-sans-thai-thai.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div>
+      <h1>ERP Helpdesk</h1>
+      <p class="sub"><span class="txt">แจ้งปัญหา ERP · คัดแยก · ติดตาม SLA</span> <span id="sampleBadge" class="tag sample" hidden>ข้อมูลสมมติ</span></p>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="หน้า">
+    <a href="#queue" data-tab="queue">คิวงาน <span class="count" id="tabCount"></span></a>
+    <a href="#new" data-tab="new">แจ้งเรื่องใหม่</a>
+    <a href="#kb" data-tab="kb">คลังความรู้</a>
+    <a href="#report" data-tab="report">SLA และรายงาน</a>
+  </nav>
+  <span class="clock" id="clock" title="เวลาที่ใช้คำนวณ SLA"></span>
+  <details class="menu">
+    <summary class="btn ghost">ข้อมูล</summary>
+    <div class="menu-list">
+      <button type="button" data-advance="60">เลื่อนเวลา +1 ชั่วโมงทำการ</button>
+      <button type="button" data-advance="540">เลื่อนเวลา +1 วันทำการ</button>
+      <hr>
+      <button type="button" id="btnReset">โหลดตัวอย่างใหม่</button>
+      <button type="button" id="btnClear" class="danger">ล้างข้อมูลทั้งหมด</button>
+    </div>
+  </details>
+</header>
+
+<main>
+  <!-- คิวงาน -->
+  <section id="view-queue" class="view" hidden>
+    <section class="kpis" id="kpis"></section>
+    <section class="card">
+      <div class="card-head">
+        <h2>เรื่องที่แจ้งเข้ามา</h2>
+        <p class="hint">งานที่เกินหรือใกล้เกิน SLA อยู่บนสุด กดที่แถวเพื่อเปิดเรื่อง</p>
+      </div>
+      <div class="filters">
+        <label><span>สถานะ</span><select id="fStatus"></select></label>
+        <label><span>โมดูล</span><select id="fModule"><option value="">ทั้งหมด</option></select></label>
+        <label><span>ความเร่งด่วน</span><select id="fPriority"><option value="">ทั้งหมด</option></select></label>
+        <label><span>ผู้รับผิดชอบ</span><select id="fAgent"><option value="">ทุกคน</option></select></label>
+        <label class="grow"><span>ค้นหา</span><input type="search" id="fText" placeholder="เลขที่ / หัวเรื่อง / ผู้แจ้ง"></label>
+      </div>
+      <div class="table-wrap">
+        <table class="queue-table">
+          <thead><tr><th>เลขที่</th><th class="left">เรื่อง</th><th class="left hide-m">โมดูล</th><th class="left">ด่วน</th><th class="left hide-m">ผู้รับผิดชอบ</th><th class="left">สถานะ</th><th class="left">SLA</th></tr></thead>
+          <tbody id="queueBody"></tbody>
+        </table>
+      </div>
+      <p class="hint empty-note" id="queueEmpty" hidden></p>
+    </section>
+  </section>
+
+  <!-- รายละเอียดเรื่อง -->
+  <section id="view-ticket" class="view" hidden></section>
+
+  <!-- แจ้งเรื่องใหม่ -->
+  <section id="view-new" class="view" hidden>
+    <div class="new-grid">
+      <form class="card" id="newForm" novalidate>
+        <div class="card-head"><h2>แจ้งปัญหาการใช้งาน ERP</h2><p class="hint">ระบบจะคัดแยกโมดูล ความเร่งด่วน และผู้รับผิดชอบให้ทันที</p></div>
+        <div class="form-grid">
+          <label>ชื่อผู้แจ้ง<input id="nName" list="people" maxlength="60" autocomplete="off" required></label>
+          <label>แผนก<input id="nDept" maxlength="40"></label>
+        </div>
+        <datalist id="people"></datalist>
+        <label class="wide">หัวเรื่อง<input id="nSubject" maxlength="150" placeholder="เช่น บันทึกใบสำคัญจ่ายไม่ได้ ขึ้น Period is closed" required></label>
+        <label class="wide">รายละเอียด<textarea id="nBody" maxlength="3000" rows="6" placeholder="ทำอะไรอยู่ ขึ้นข้อความอะไร กระทบกี่คน ต้องใช้เมื่อไร"></textarea></label>
+        <label class="wide">แนบภาพหน้าจอ (PNG/JPG/WebP ไม่เกิน 3 รูป รูปละไม่เกิน 5 MB)<input type="file" id="nFiles" accept="image/png,image/jpeg,image/webp" multiple></label>
+        <div class="thumbs" id="nThumbs"></div>
+        <p class="form-error" id="nError" role="alert"></p>
+        <div class="row end"><button type="button" class="btn ghost" id="nSample">ใส่ตัวอย่าง</button><button class="btn" type="submit">ส่งเรื่อง</button></div>
+      </form>
+      <section class="card preview" id="nPreview" aria-live="polite"></section>
+    </div>
+  </section>
+
+  <!-- คลังความรู้ -->
+  <section id="view-kb" class="view" hidden></section>
+
+  <!-- รายงาน -->
+  <section id="view-report" class="view" hidden></section>
+
+  <footer class="foot">
+    ข้อมูลตัวอย่างทั้งหมดเป็นเรื่องสมมติ (บริษัท นพเก้า อินดัสทรี และระบบ NK-ERP ไม่มีอยู่จริง) · ข้อมูลที่บันทึกอยู่ในเบราว์เซอร์นี้เท่านั้น<br>
+    SLA นับเฉพาะเวลาทำการ จ.–ศ. 8:30–17:30 ไม่นับวันหยุด และหยุดนับเวลาแก้ไขระหว่างรอข้อมูลจากผู้แจ้ง
+  </footer>
+</main>
+
+<dialog id="statusDlg">
+  <form method="dialog" id="statusForm">
+    <h2 id="sTitle"></h2>
+    <p class="hint" id="sHint"></p>
+    <label class="wide"><span id="sLabel"></span><textarea id="sText" rows="7" maxlength="3000"></textarea></label>
+    <p class="form-error" id="sError" role="alert"></p>
+    <div class="row end"><button type="button" class="btn ghost" data-close>ยกเลิก</button><button class="btn" id="sOk" value="ok">บันทึก</button></div>
+  </form>
+</dialog>
+
+<dialog id="kbDlg" class="mid">
+  <form method="dialog" id="kbForm">
+    <h2>สร้างบทความในคลังความรู้</h2>
+    <p class="hint" id="kbHint">ร่างจากเรื่องที่แก้ไขแล้ว ตรวจและแก้ให้เป็นภาษาที่ผู้ใช้ทั่วไปอ่านเข้าใจก่อนบันทึก</p>
+    <div class="form-grid">
+      <label class="span2">ชื่อบทความ<input id="kTitle" maxlength="150" required></label>
+      <label>โมดูล<select id="kModule"></select></label>
+      <label>คำค้น (คั่นด้วย ,)<input id="kKeywords" maxlength="300"></label>
+    </div>
+    <label class="wide">อาการ<textarea id="kSymptoms" rows="2" maxlength="1000"></textarea></label>
+    <label class="wide">สาเหตุ<textarea id="kCause" rows="2" maxlength="1000"></textarea></label>
+    <label class="wide">วิธีแก้ (บรรทัดละ 1 ขั้น)<textarea id="kSteps" rows="5" maxlength="3000"></textarea></label>
+    <p class="form-error" id="kError" role="alert"></p>
+    <div class="row end"><button type="button" class="btn ghost" data-close>ยกเลิก</button><button class="btn" value="ok">บันทึกบทความ</button></div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="vendor/chart.umd.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

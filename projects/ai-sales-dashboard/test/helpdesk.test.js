@@ -1,4 +1,4 @@
-// AI ERP Helpdesk เฟส 1: ข้อมูลตัวอย่าง, คัดแยกแบบออฟไลน์, ค้นคลังความรู้ และ SLA เวลาทำการ
+// AI ERP Helpdesk เฟส 1-2: ข้อมูลตัวอย่าง, คัดแยกแบบออฟไลน์, ค้นคลังความรู้, SLA เวลาทำการ และขั้นตอนการทำงานของ ticket
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -9,6 +9,7 @@ import { triage } from "../../../public/projects/erp-helpdesk/lib/triage.js";
 import { KB, kbText } from "../../../public/projects/erp-helpdesk/lib/kb-data.js";
 import { TICKET_TEMPLATES } from "../../../public/projects/erp-helpdesk/lib/ticket-data.js";
 import { sampleTickets, SAMPLE_NOW } from "../../../public/projects/erp-helpdesk/lib/sample-data.js";
+import * as W from "../../../public/projects/erp-helpdesk/lib/workflow.js";
 
 const BKK = (s) => new Date(`${s}+07:00`).toISOString(); // เขียนเวลาไทยให้อ่านง่ายในเทส
 const rate = (arr, f) => arr.filter(f).length / arr.length;
@@ -166,4 +167,137 @@ test("ข้อมูลตัวอย่าง: สมมติทั้งห
   assert.ok(states.some((s) => s.status === "new"));
   assert.ok(states.some((s) => s.sla.response.state === "breached"), "มีเรื่องที่ตอบช้า");
   assert.ok(ts.every((t) => Object.values(DEFAULT_CALENDAR).length && t.createdAt >= "2026-11-16"));
+});
+
+// ---------- เฟส 2: ขั้นตอนการทำงาน ----------
+const REAL = Date.parse("2027-03-01T00:00:00Z"); // เวลาเครื่องจริงสมมติ (ไม่เกี่ยวกับเวลาจำลอง)
+const fresh = () => W.sampleState(REAL);
+
+test("เวลาจำลอง: เริ่มที่ SAMPLE_NOW, เดินตามเวลาจริง, เลื่อนเป็นนาทีทำการ", () => {
+  const s = fresh();
+  assert.equal(W.clockNow(s, REAL), SAMPLE_NOW);
+  assert.equal(W.clockNow(s, REAL + 5 * 60_000), BKK("2026-12-15T10:05:00"));
+  assert.equal(W.advanceClock(s, 540, REAL), BKK("2026-12-16T10:00:00")); // +1 วันทำการ
+  assert.equal(W.clockNow(s, REAL), BKK("2026-12-16T10:00:00"));
+  W.advanceClock(s, 480, REAL); // พุธ 10:00 + 8 ชม. ทำการ: ถึง 17:30 ใช้ 450 นาที เหลือ 30 นาที = พฤ. 9:00
+  assert.equal(W.clockNow(s, REAL), BKK("2026-12-17T09:00:00"));
+  assert.throws(() => W.advanceClock(s, 0, REAL));
+});
+
+test("แจ้งเรื่องใหม่: คัดแยกทันที บันทึกเหตุผล และยังไม่ถือว่ายืนยัน", () => {
+  const s = fresh();
+  const at = BKK("2026-12-15T10:00:00");
+  const t = W.createTicket(s, { subject: "ปิดงวดแล้ว post ใบสำคัญจ่ายไม่ได้ ด่วน", body: "ขึ้น Period is closed ต้องจ่ายผู้ขายวันนี้", requester: { name: " ทดสอบ ", dept: "บัญชี" } }, at);
+  assert.equal(t.id, "TK-0062");
+  assert.equal(t.requester.name, "ทดสอบ");
+  assert.equal(t.module, "ac"); assert.equal(t.priority, "P2"); assert.equal(t.assignee, "A1");
+  assert.equal(t.triage.confirmed, false);
+  assert.equal(W.statusOf(t), "new");
+  assert.ok(t.events.some((e) => e.type === "triage" && e.text.includes("ด่วน")));
+  assert.equal(W.suggestKb(W.kbIndex(s), t)[0].id, "KB-01");
+  assert.throws(() => W.createTicket(s, { subject: " ", body: "x", requester: { name: "ก" } }, at), /หัวเรื่อง/);
+  assert.throws(() => W.createTicket(s, { subject: "x", body: "", requester: { name: "" } }, at), /ผู้แจ้ง/);
+  assert.throws(() => W.createTicket(s, { subject: "x".repeat(151), requester: { name: "ก" } }, at), /150/);
+  assert.equal(s.tickets.length, 62);
+});
+
+test("ตอบ/บันทึกภายใน/รอข้อมูล/แก้ไข/ปิด/เปิดใหม่ กับ SLA", () => {
+  const s = fresh();
+  const at = (h) => BKK(`2026-12-15T${h}:00`);
+  const t = W.createTicket(s, { subject: "ลืมรหัสผ่าน", body: "", requester: { name: "ก" } }, at("10:00"));
+  // บันทึกภายในไม่นับเป็นการตอบ และไม่เปลี่ยนสถานะ
+  W.reply(s, t.id, { text: "ตรวจ log แล้ว", internal: true }, at("10:10"));
+  assert.equal(W.statusOf(t), "new");
+  assert.equal(slaOf(t, at("10:20")).response.at, null);
+  assert.throws(() => W.reply(s, t.id, { text: "  " }, at("10:15")), /ข้อความ/);
+  // ตอบครั้งแรก = เริ่มดำเนินการ
+  W.reply(s, t.id, { text: "รับเรื่องครับ" }, at("10:30"));
+  assert.equal(W.statusOf(t), "in_progress");
+  assert.equal(slaOf(t, at("10:30")).response.used, 30);
+  // รอข้อมูล: ต้องมีข้อความ, หยุดนับเวลา
+  assert.throws(() => W.setStatus(s, t.id, "waiting", { text: "" }, at("11:00")), /ข้อมูลอะไร/);
+  W.setStatus(s, t.id, "waiting", { text: "ขอรหัสพนักงานครับ" }, at("11:00"));
+  assert.equal(slaOf(t, at("15:00")).resolve.state, "paused");
+  assert.equal(slaOf(t, at("15:00")).resolve.used, 60);
+  W.requesterReply(s, t.id, "E1234", at("14:00"));
+  assert.equal(W.statusOf(t), "in_progress");
+  assert.equal(slaOf(t, at("15:00")).resolve.used, 120);
+  // ห้ามข้ามขั้น และแก้ไขแล้วต้องมีวิธีแก้
+  assert.throws(() => W.setStatus(s, t.id, "closed", {}, at("15:00")), /ไม่ได้/);
+  assert.throws(() => W.setStatus(s, t.id, "resolved", { text: "" }, at("15:00")), /วิธีแก้/);
+  W.setStatus(s, t.id, "resolved", { text: "ปลดล็อกแล้วครับ\nสาเหตุ: ใส่รหัสผิด 5 ครั้ง\n1. ปลดล็อก\n2. ให้ตั้งรหัสใหม่" }, at("15:00"));
+  const sla = slaOf(t, at("16:00"));
+  assert.equal(sla.resolve.state, "met"); assert.equal(sla.resolve.used, 120); // 10-11 + 14-15 (ช่วงรอไม่นับ)
+  // เปิดใหม่ต้องมีเหตุผล นับเวลาต่อจากเดิม
+  assert.throws(() => W.setStatus(s, t.id, "in_progress", {}, at("16:00")), /เหตุผล/);
+  W.setStatus(s, t.id, "in_progress", { text: "ยังเข้าไม่ได้" }, at("16:00"));
+  assert.equal(slaOf(t, at("16:30")).resolve.used, 150);
+  W.setStatus(s, t.id, "resolved", { text: "แก้แล้ว 1. ล้าง cache 2. login ใหม่" }, at("16:40"));
+  W.setStatus(s, t.id, "closed", {}, at("17:00"));
+  assert.equal(W.statusOf(t), "closed");
+  // ร่างบทความใช้ข้อความ "แก้ไขแล้ว" ครั้งล่าสุด
+  const d = W.kbDraftFrom(t);
+  assert.deepEqual(d.steps, ["ล้าง cache", "login ใหม่"]);
+  assert.equal(d.title, "ลืมรหัสผ่าน");
+});
+
+test("แก้ผลคัดแยก: บันทึกค่าเดิมทุกช่องที่เปลี่ยน และตรวจค่าที่ไม่ถูกต้อง", () => {
+  const s = fresh();
+  const t = W.createTicket(s, { subject: "สอบถามวิธีทำใบลดหนี้", body: "", requester: { name: "ก" } }, SAMPLE_NOW);
+  const before = { module: t.module, priority: t.priority };
+  const { changes } = W.updateTriage(s, t.id, { module: "ac", priority: "P2", category: t.category }, {}, SAMPLE_NOW);
+  assert.ok(changes.some((c) => c.field === "priority" && c.from === before.priority && c.to === "P2"));
+  assert.equal(t.triage.confirmed, true);
+  assert.equal(t.events.at(-1).type, "change");
+  assert.throws(() => W.updateTriage(s, t.id, { priority: "P9" }, {}, SAMPLE_NOW), /ความเร่งด่วน/);
+  assert.equal(W.fieldText("assignee", "A3"), "ธนกร พ.");
+});
+
+test("คลังความรู้: ผูก/เลิกผูก, สร้างบทความจากเรื่อง แล้วค้นเจอ", () => {
+  const s = fresh();
+  const at = SAMPLE_NOW;
+  const t = W.createTicket(s, { subject: "พิมพ์บาร์โค้ดสินค้าไม่ออก", body: "เครื่องพิมพ์สติกเกอร์บาร์โค้ดขึ้นกระดาษเปล่า", requester: { name: "ก" } }, at);
+  assert.throws(() => W.linkKb(s, t.id, "KB-99", {}, at), /ไม่พบ/);
+  W.linkKb(s, t.id, "KB-20", {}, at); assert.equal(t.kb, "KB-20");
+  W.linkKb(s, t.id, null, {}, at); assert.equal(t.kb, null);
+  assert.throws(() => W.addKb(s, { module: "in", title: "x", steps: "" }, at), /อย่างน้อย 1/);
+  assert.throws(() => W.addKb(s, { module: "zz", title: "x", steps: "a" }, at), /โมดูล/);
+  const a = W.addKb(s, { module: "in", title: "พิมพ์บาร์โค้ดแล้วได้กระดาษเปล่า", symptoms: t.body, cause: "ตั้งขนาดกระดาษผิด",
+    steps: "1. ตั้งขนาดฉลาก 50x30 มม.\n2) สั่ง calibrate เครื่องพิมพ์\n\n", keywords: "บาร์โค้ด, สติกเกอร์", fromTicket: t.id }, at);
+  assert.equal(a.id, "KB-23");
+  assert.deepEqual(a.steps, ["ตั้งขนาดฉลาก 50x30 มม.", "สั่ง calibrate เครื่องพิมพ์"]);
+  assert.deepEqual(a.keywords, ["บาร์โค้ด", "สติกเกอร์"]);
+  assert.equal(t.kb, "KB-23");
+  assert.equal(W.kbIndex(s).search("พิมพ์บาร์โค้ดไม่ออก กระดาษเปล่า")[0].id, "KB-23");
+  assert.match(W.kbReply(a), /1\. ตั้งขนาดฉลาก/);
+});
+
+test("คิวงาน: งานเปิดก่อน เรียงตามความเสี่ยง SLA และรายงานนับถูก", () => {
+  const s = fresh();
+  const items = W.evaluate(s, SAMPLE_NOW);
+  const q = W.sortQueue(items);
+  const open = q.filter(W.isOpen);
+  assert.equal(open.length, 13);
+  assert.ok(q.slice(0, 13).every(W.isOpen), "งานเปิดอยู่บนสุด");
+  const rank = { breached: 0, at_risk: 1, running: 2, paused: 3 };
+  const ranks = open.map((it) => rank[W.queueClock(it).state]);
+  assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), "เกิน > ใกล้เกิน > ปกติ > หยุดนับ");
+  // เรื่องที่ยังไม่ตอบใช้นาฬิกา "ตอบครั้งแรก"
+  const fresh1 = open.find((it) => it.status === "new");
+  assert.equal(W.queueClock(fresh1).kind, "response");
+  // งานที่เสร็จแล้ว: ใหม่สุดก่อน
+  const done = q.filter((it) => !W.isOpen(it));
+  assert.ok(done.every((it, i) => i === 0 || done[i - 1].createdAt >= it.createdAt));
+
+  const r = W.reportData(items, SAMPLE_NOW, s);
+  assert.equal(r.total, 61); assert.equal(r.open, 13);
+  assert.equal(r.days.length, 20);
+  assert.ok(!r.days.includes("2026-12-07") && !r.days.includes("2026-12-10") && !r.days.includes("2026-12-12"), "ไม่มีวันหยุด/เสาร์");
+  assert.equal(r.created.reduce((a, b) => a + b, 0), 61);
+  assert.equal(r.resolved.reduce((a, b) => a + b, 0), items.filter((it) => it.sla.resolve.at).length);
+  assert.equal(r.byModule.reduce((a, m) => a + m.n, 0), 61);
+  assert.equal(r.agents.reduce((a, x) => a + x.open, 0), 13);
+  assert.ok(r.responsePct > 80 && r.responsePct <= 100);
+  assert.ok(r.recurring.length > 0 && r.recurring.every((x) => x.n >= 2));
+  assert.equal(r.log.length, items.reduce((a, it) => a + it.events.length, 0));
 });

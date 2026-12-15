@@ -157,6 +157,7 @@ app.use("/api", (err, req, res, next) => {
 // 4) เสิร์ฟหน้า dashboard (ไฟล์เดียวกับบน GitHub Pages) สำหรับรันในเครื่อง
 app.use("/opd", express.static(path.join(PUBLIC, "opd-dashboard")));
 app.use("/invoice", express.static(path.join(PUBLIC, "invoice-matching")));
+app.use("/helpdesk", express.static(path.join(PUBLIC, "erp-helpdesk")));
 app.use(express.static(path.join(PUBLIC, "ai-sales-dashboard")));
 
-app.listen(PORT, () => console.log(`AI Sales Dashboard: http://localhost:${PORT}  ·  OPD: http://localhost:${PORT}/opd/  ·  Invoice: http://localhost:${PORT}/invoice/`));
+app.listen(PORT, () => console.log(`AI Sales Dashboard: http://localhost:${PORT}  ·  OPD: http://localhost:${PORT}/opd/  ·  Invoice: http://localhost:${PORT}/invoice/  ·  Helpdesk: http://localhost:${PORT}/helpdesk/`));

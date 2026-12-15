@@ -2,7 +2,7 @@
 
 Dashboard ยอดขายที่ **พิมพ์ถาม AI เป็นภาษาไทยแล้วได้คำตอบพร้อมกราฟ** โดย AI ดึงข้อมูลผ่าน MCP (Model Context Protocol) server
 
-**Demo:** https://phoonyawee.github.io/projects/ai-sales-dashboard/ · OPD: https://phoonyawee.github.io/projects/opd-dashboard/ · Invoice: https://phoonyawee.github.io/projects/invoice-matching/
+**Demo:** https://phoonyawee.github.io/projects/ai-sales-dashboard/ · OPD: https://phoonyawee.github.io/projects/opd-dashboard/ · Invoice: https://phoonyawee.github.io/projects/invoice-matching/ · Helpdesk: https://phoonyawee.github.io/projects/erp-helpdesk/
 
 backend ตัวนี้ให้บริการสามโปรเจกต์ (deploy บน Render ตัวเดียว):
 - `/api/ask` AI Sales Dashboard: MCP server แยก process (stdio) อ่านข้อมูลยอดขาย

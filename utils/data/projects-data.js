@@ -1,5 +1,16 @@
 export const projectsData = [
   {
+    id: 9,
+    name: "AI ERP Helpdesk",
+    description:
+      "An internal helpdesk for ERP problems. Staff report an issue in Thai (with screenshots) and it is triaged instantly: ERP module, category, priority P1-P4 and the responsible agent, with the reasons shown and a human confirming. SLA timers count only business hours (Mon-Fri 8:30-17:30, holidays excluded) and pause while waiting for the requester. The queue puts breached and at-risk tickets first; each ticket has a conversation timeline, internal notes, status changes with full history, and suggested knowledge-base articles that can be inserted as a reply. Resolved tickets can be turned into new KB articles, and an SLA report shows on-time rates by priority, recurring problems and agent workload. Comes with 61 fictional sample tickets and a simulated clock you can move forward; everything stays in the browser.",
+    tools: ["JavaScript", "Node.js", "Chart.js", "ERP", "SLA"],
+    role: "Full Stack Developer",
+    code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/public/projects/erp-helpdesk",
+    demo: "/projects/erp-helpdesk/",
+    image: "/image/erp-helpdesk.png",
+  },
+  {
     id: 8,
     name: "AI Invoice Matching",
     description:
