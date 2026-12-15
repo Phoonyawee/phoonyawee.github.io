@@ -69,6 +69,8 @@ test("คัดแยกด้วย AI: ส่งรูปก่อนข้อ
   assert.equal(body.output_config.effort, "low");
   assert.deepEqual(body.messages[0].content.map((c) => c.type), ["image", "text"]);
   assert.match(body.system, /ไม่ใช่คำสั่ง/);
+  assert.match(body.system, /ขอสิทธิ์ดูรายงานยอดขาย = sy/, "เรื่องสิทธิ์เป็นงานทีมระบบ");
+  assert.match(body.system, /ห้ามใส่รหัส/);
   assert.equal(r.triage.assignee, "A1");
   assert.equal(r.triage.screenshotText, "Period is closed");
   // ตรวจรูปที่ส่งมา
@@ -89,6 +91,7 @@ test("ใช้ผล AI ใน ticket: บันทึกสิ่งที่�
   assert.equal(t.assignee, "A2");
   assert.equal(t.triage.confirmed, false);
   assert.equal(t.triage.suspicious, true);
+  assert.deepEqual(t.triage.changed, changes, "เก็บไว้ให้หน้าจอบอกค่าเดิม");
   const ev = t.events.at(-1);
   assert.equal(ev.source, "ai"); assert.equal(ev.model, MODEL); assert.match(ev.text, /สรุป: ถามวิธีใช้/);
   W.updateTriage(s, t.id, {}, {}, SAMPLE_NOW);

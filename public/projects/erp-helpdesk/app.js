@@ -266,7 +266,14 @@ function renderTicket(items, id) {
   const sug = isAi ? t.triage : triage({ subject: t.subject, body: t.body });
   const by = isAi ? "AI" : "ระบบ";
   const pending = t.triage.confirmed === false;
-  const sel = (k, opts) => `<label>${FIELD_NAMES[k]}<select name="${k}"${t[k] !== sug[k] ? ` class="diff" title="${by}แนะนำ: ${esc(fieldText(k, sug[k]))}"` : ""}>${opts(t[k])}</select></label>`;
+  // ช่องที่ AI เปลี่ยนจากค่าเดิม (ยังไม่มีคนยืนยัน) บอกค่าเดิมไว้ใต้ช่อง คนตรวจจะได้เห็นโดยไม่ต้องเปิดประวัติ
+  const aiChanged = (k) => (isAi && pending ? (t.triage.changed || []).find((c) => c.field === k && c.to === t[k]) : null);
+  const sel = (k, opts) => {
+    const c = aiChanged(k);
+    const cls = [t[k] !== sug[k] && "diff", c && "ai-changed"].filter(Boolean).join(" ");
+    return `<label>${FIELD_NAMES[k]}<select name="${k}"${cls ? ` class="${cls}"` : ""}${t[k] !== sug[k] ? ` title="${by}แนะนำ: ${esc(fieldText(k, sug[k]))}"` : ""}>${opts(t[k])}</select>${
+      c ? `<small class="was">AI เปลี่ยนจาก ${esc(fieldText(k, c.from))}</small>` : ""}</label>`;
+  };
   const busyTriage = aiBusy.has(`${id}:triage`), busyReply = aiBusy.has(`${id}:reply`);
   const aiTriageBtn = ai.active || busyTriage ? `<button type="button" class="btn ghost small${busyTriage ? " busy" : ""}" data-ai="triage"${busyTriage ? " disabled" : ""}>${busyTriage
     ? "AI กำลังคัดแยก…" : `ให้ AI คัดแยก${t.attachments.length ? " (อ่านภาพหน้าจอด้วย)" : ""}`}</button>` : "";

@@ -152,7 +152,7 @@ export function applyAiTriage(state, id, ai, { model = "" } = {}, at) {
     if (ai[k] !== t[k]) changes.push({ field: k, from: t[k], to: ai[k] });
     t[k] = ai[k];
   }
-  t.triage = { ...ai, model, confirmed: false };
+  t.triage = { ...ai, model, changed: changes, confirmed: false }; // changed: ไว้ให้หน้าจอบอกว่า AI เปลี่ยนช่องไหนจากค่าเดิม
   const text = [ai.summary && `สรุป: ${ai.summary}`, ...ai.reasons, ai.screenshotText && `ภาพหน้าจอ: ${ai.screenshotText}`].filter(Boolean).join("\n");
   push(t, at, { type: "triage", by: "system", source: "ai", model, text, changes });
   return { ticket: t, changes };
