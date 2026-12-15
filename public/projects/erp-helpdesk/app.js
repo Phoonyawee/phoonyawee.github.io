@@ -267,7 +267,9 @@ function renderTicket(items, id) {
   const by = isAi ? "AI" : "ระบบ";
   const pending = t.triage.confirmed === false;
   // ช่องที่ AI เปลี่ยนจากค่าเดิม (ยังไม่มีคนยืนยัน) บอกค่าเดิมไว้ใต้ช่อง คนตรวจจะได้เห็นโดยไม่ต้องเปิดประวัติ
-  const aiChanged = (k) => (isAi && pending ? (t.triage.changed || []).find((c) => c.field === k && c.to === t[k]) : null);
+  // ข้อมูลที่บันทึกก่อนมี triage.changed: ดูจากประวัติการคัดแยกของ AI ครั้งล่าสุดแทน
+  const aiChanges = t.triage.changed || t.events.findLast((e) => e.type === "triage" && e.source === "ai")?.changes || [];
+  const aiChanged = (k) => (isAi && pending ? aiChanges.find((c) => c.field === k && c.to === t[k]) : null);
   const sel = (k, opts) => {
     const c = aiChanged(k);
     const cls = [t[k] !== sug[k] && "diff", c && "ai-changed"].filter(Boolean).join(" ");
