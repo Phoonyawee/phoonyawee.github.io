@@ -7,9 +7,11 @@ import { REQUESTERS } from "./lib/ticket-data.js";
 import { KB } from "./lib/kb-data.js";
 import {
   ME, clockNow, advanceClock, sampleState, createTicket, reply, requesterReply, setStatus, updateTriage,
-  kbIndex, suggestKb, linkKb, kbReply, addKb, kbDraftFrom, evaluate, isOpen, sortQueue, queueClock, reportData, fieldText, FIELD_NAMES,
+  applyAiTriage, kbIndex, suggestKb, linkKb, kbReply, addKb, kbDraftFrom, evaluate, isOpen, sortQueue, queueClock, reportData, fieldText, FIELD_NAMES,
 } from "./lib/workflow.js";
 import { chartCard, destroyIn, registerEntities } from "./charts.js";
+import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
+import { ticketForAi, conversationForAi, MAX_IMAGE_BYTES, MAX_IMAGES } from "./lib/ai-prompts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -217,7 +219,7 @@ function eventHtml(e, t) {
       : `<li class="ev"><div class="who"><b>${esc(e.by)}</b><span>ผู้แจ้ง</span><time>${esc(when(e.at))}</time></div><div class="bubble">${esc(e.text)}</div></li>`;
     case "note": return `<li class="ev agent note"><div class="who"><time>${esc(when(e.at))}</time><b>${who(e.by)}</b><span>บันทึกภายใน (ผู้แจ้งไม่เห็น)</span></div><div class="bubble">${esc(e.text)}</div></li>`;
     case "status": return `<li class="ev sys"><div class="bubble">${esc(when(e.at))} · ${who(e.by)} เปลี่ยนสถานะเป็น <b>${STATUSES[e.to]}</b>${e.note ? ` — ${esc(e.note)}` : ""}</div></li>`;
-    case "triage": return `<li class="ev sys"><div class="bubble"><details><summary>${esc(when(e.at))} · ระบบคัดแยกอัตโนมัติ (${e.source === "ai" ? "AI" : "กฎคำสำคัญ"})</summary><ul>${e.text.split("\n").map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details></div></li>`;
+    case "triage": return `<li class="ev sys"><div class="bubble"><details><summary>${esc(when(e.at))} · ${e.source === "ai" ? `AI คัดแยก (${esc(modelName(e.model))})${e.changes?.length ? `: ${e.changes.map((c) => `${FIELD_NAMES[c.field]} → <b>${esc(fieldText(c.field, c.to))}</b>`).join(", ")}` : " ตรงกับค่าเดิม"}` : "ระบบคัดแยกอัตโนมัติ (กฎคำสำคัญ)"}</summary><ul>${e.text.split("\n").map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details></div></li>`;
     case "change": return `<li class="ev sys"><div class="bubble">${esc(when(e.at))} · ${who(e.by)} ${e.changes.length
       ? `แก้การคัดแยก: ${e.changes.map((c) => `${FIELD_NAMES[c.field]} ${esc(fieldText(c.field, c.from))} → <b>${esc(fieldText(c.field, c.to))}</b>`).join(", ")}`
       : "ยืนยันผลคัดแยก"}${e.text ? ` — ${esc(e.text)}` : ""}</div></li>`;
@@ -259,10 +261,15 @@ function renderTicket(items, id) {
   if (s === "resolved") actions.push(`<button class="btn" data-do="closed">ปิดงาน (ผู้แจ้งยืนยันแล้ว)</button>`);
   if (DONE.has(s)) actions.push(`<button class="btn ghost" data-do="reopen">เปิดเรื่องใหม่</button>`);
 
-  // คัดแยก: เทียบค่าปัจจุบันกับสิ่งที่กฎแนะนำ
-  const sug = triage({ subject: t.subject, body: t.body });
+  // คัดแยก: เทียบค่าปัจจุบันกับสิ่งที่ AI (ถ้าเคยให้ AI คัดแยก) หรือกฎคำสำคัญแนะนำ
+  const isAi = t.triage.source === "ai";
+  const sug = isAi ? t.triage : triage({ subject: t.subject, body: t.body });
+  const by = isAi ? "AI" : "ระบบ";
   const pending = t.triage.confirmed === false;
-  const sel = (k, opts) => `<label>${FIELD_NAMES[k]}<select name="${k}"${t[k] !== sug[k] ? ` class="diff" title="ระบบแนะนำ: ${esc(fieldText(k, sug[k]))}"` : ""}>${opts(t[k])}</select></label>`;
+  const sel = (k, opts) => `<label>${FIELD_NAMES[k]}<select name="${k}"${t[k] !== sug[k] ? ` class="diff" title="${by}แนะนำ: ${esc(fieldText(k, sug[k]))}"` : ""}>${opts(t[k])}</select></label>`;
+  const busyTriage = aiBusy.has(`${id}:triage`), busyReply = aiBusy.has(`${id}:reply`);
+  const aiTriageBtn = ai.active || busyTriage ? `<button type="button" class="btn ghost small${busyTriage ? " busy" : ""}" data-ai="triage"${busyTriage ? " disabled" : ""}>${busyTriage
+    ? "AI กำลังคัดแยก…" : `ให้ AI คัดแยก${t.attachments.length ? " (อ่านภาพหน้าจอด้วย)" : ""}`}</button>` : "";
 
   // คลังความรู้: บทความที่ผูกไว้ + ที่น่าจะเกี่ยว
   const index = kbIndex(state);
@@ -295,19 +302,24 @@ function renderTicket(items, id) {
           <form class="reply-box" id="replyForm">
             <label class="wide" style="margin:0">ตอบผู้แจ้ง<textarea id="rText" maxlength="3000" placeholder="พิมพ์คำตอบ หรือกด “ใช้ตอบ” จากบทความด้านขวา">${esc(replyDraft.text)}</textarea></label>
             <div class="row"><label class="check"><input type="checkbox" id="rInternal"${replyDraft.internal ? " checked" : ""}> บันทึกภายใน (ผู้แจ้งไม่เห็น ไม่นับเป็นการตอบใน SLA)</label>
+              <span class="push"></span>${ai.active || busyReply ? `<button type="button" class="btn ghost${busyReply ? " busy" : ""}" data-ai="reply"${busyReply ? " disabled" : ""}>${busyReply ? "AI กำลังร่าง…" : "ให้ AI ร่างคำตอบ"}</button>` : ""}
               <button class="btn" type="submit">ส่ง</button></div>
           </form>
         </section>
       </div>
       <aside class="t-side side">
         <section class="card">
-          <div class="card-head"><h3>การคัดแยก</h3><span class="conf ${sug.confidence}">ความมั่นใจ${{ high: "สูง", medium: "กลาง", low: "ต่ำ" }[sug.confidence]}</span></div>
-          ${pending ? `<div class="banner">${ico("warning")}<span>ระบบคัดแยกให้อัตโนมัติ ยังไม่มีคนตรวจ ตรวจแล้วกด “ยืนยัน”</span></div>`
-            : `<div class="banner ok">${ico("good")}<span>ทีม support ยืนยันแล้ว ช่องที่มีกรอบสีเหลือง = ต่างจากที่ระบบแนะนำ</span></div>`}
+          <div class="card-head"><h3>การคัดแยก</h3>${isAi ? `<span class="ai-tag">AI · ${esc(modelName(t.triage.model))}</span>` : ""}<span class="conf ${sug.confidence}">ความมั่นใจ${{ high: "สูง", medium: "กลาง", low: "ต่ำ" }[sug.confidence]}</span></div>
+          ${pending ? `<div class="banner">${ico("warning")}<span>${isAi ? "AI " : "ระบบ"}คัดแยกให้อัตโนมัติ ยังไม่มีคนตรวจ ตรวจแล้วกด “ยืนยัน”</span></div>`
+            : `<div class="banner ok">${ico("good")}<span>ทีม support ยืนยันแล้ว ช่องที่มีกรอบสีเหลือง = ต่างจากที่${by}แนะนำ</span></div>`}
+          ${isAi && t.triage.suspicious ? `<div class="banner">${ico("critical")}<span>ข้อความในเรื่องนี้พยายามสั่ง AI (เช่น ให้ตั้งเป็น P1) AI ไม่ทำตาม แต่ควรตรวจผลให้ละเอียด</span></div>` : ""}
+          ${isAi && t.triage.summary ? `<p class="ai-sum">${esc(t.triage.summary)}</p>` : ""}
           <ul class="reasons">${sug.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+          ${isAi && t.triage.screenshotText ? `<p class="ai-shot"><b>อ่านจากภาพหน้าจอ:</b> ${esc(t.triage.screenshotText)}</p>` : ""}
+          ${isAi && t.triage.missingInfo?.length ? `<div class="ai-missing"><b>ควรขอข้อมูลเพิ่ม:</b><ul class="reasons">${t.triage.missingInfo.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
           <form id="triForm">
             <div class="tri-form">${sel("module", moduleOptions)}${sel("category", (v) => options(CATEGORIES, v))}${sel("priority", prioOptions)}${sel("assignee", agentOptions)}</div>
-            <div class="row end" style="margin-top:4px"><button class="btn small" type="submit">${pending ? "ยืนยันการคัดแยก" : "บันทึกการแก้ไข"}</button></div>
+            <div class="row end" style="margin-top:4px">${aiTriageBtn}<button class="btn small" type="submit">${pending ? "ยืนยันการคัดแยก" : "บันทึกการแก้ไข"}</button></div>
           </form>
         </section>
         <section class="card">
@@ -354,6 +366,8 @@ function renderTicket(items, id) {
   }));
   $$("[data-link]", el).forEach((b) => b.addEventListener("click", () => act(() => linkKb(state, id, b.dataset.link || null, {}, now()), b.dataset.link ? "ผูกบทความแล้ว" : "เลิกผูกแล้ว")));
   $$("[data-do]", el).forEach((b) => b.addEventListener("click", () => doAction(b.dataset.do, t)));
+  $("[data-ai=triage]", el)?.addEventListener("click", () => runAiTriage(id));
+  $("[data-ai=reply]", el)?.addEventListener("click", () => runAiReply(id));
 }
 
 function doAction(what, t) {
@@ -389,6 +403,9 @@ function openKbDialog(t) {
   $("#kSymptoms").value = d.symptoms; $("#kCause").value = d.cause; $("#kSteps").value = d.steps.join("\n");
   $("#kError").textContent = "";
   $("#kbHint").textContent = `ร่างจาก ${t.id} ตรวจและเขียนให้ผู้ใช้ทั่วไปอ่านเข้าใจก่อนบันทึก (ตัดชื่อคน เลขเอกสาร และข้อมูลส่วนตัวออก)`;
+  const kAi = $("#kAi");
+  kAi.hidden = !ai.active; kAi.disabled = false; kAi.classList.remove("busy"); kAi.textContent = "ให้ AI ร่างแทน";
+  kAi.onclick = () => runAiKb(t, kAi);
   const dlg = $("#kbDlg");
   dlg.onsubmit = (e) => {
     try {
@@ -442,9 +459,11 @@ function initNewForm() {
       try { await idb.put(t.attachments[i].key, f); } catch { urlCache.set(t.attachments[i].key, URL.createObjectURL(f)); note = " (เก็บรูปในเบราว์เซอร์ไม่ได้ จะหายหลังรีเฟรช)"; }
     }
     save();
+    const files = pendingFiles;
     pendingFiles = []; e.target.reset(); renderThumbs(); renderPreview(); $("#nError").textContent = "";
     toast(`รับเรื่อง ${t.id} แล้ว ส่งให้ ${agentName(t.assignee)}${note}`);
     location.hash = `#t/${t.id}`;
+    if (ai.active) runAiTriage(t.id, files); // คัดแยกจากกฎทันที แล้วให้ AI อ่านซ้ำ (รวมภาพหน้าจอ)
   });
 }
 function renderThumbs() {
@@ -474,7 +493,7 @@ function renderPreview() {
       const a = state.kb.find((x) => x.id === h.id);
       return `<li class="kb-item"><div class="head"><a href="#kb/${a.id}" target="_blank">${a.id} ${esc(a.title)}</a><span class="score">${matchLabel(h.score)}</span></div></li>`;
     }).join("")}</ul></div>` : ""}
-    <p class="hint" style="margin-top:12px">ทีม support จะตรวจผลคัดแยกนี้อีกครั้งก่อนลงมือแก้</p>`;
+    <p class="hint" style="margin-top:12px">${ai.active ? `เมื่อส่งเรื่อง ${esc(modelName(ai.model))} จะคัดแยกอีกครั้งโดยอ่านภาพหน้าจอด้วย (ใช้ 1 โควตา) · ` : ""}ทีม support จะตรวจผลคัดแยกนี้อีกครั้งก่อนลงมือแก้</p>`;
 }
 function renderNew() { if (!$("#nPreview").innerHTML) renderPreview(); }
 
@@ -587,7 +606,7 @@ function logText(e) {
     case "reply": return e.agent ? `${who} ตอบผู้แจ้ง` : `${e.by} ตอบกลับ`;
     case "note": return `${who} บันทึกภายใน`;
     case "status": return `${who} เปลี่ยนสถานะเป็น ${STATUSES[e.to]}`;
-    case "triage": return "ระบบคัดแยกอัตโนมัติ";
+    case "triage": return e.source === "ai" ? "AI คัดแยก" : "ระบบคัดแยกอัตโนมัติ";
     case "change": return e.changes.length ? `${who} แก้การคัดแยก (${e.changes.map((c) => FIELD_NAMES[c.field]).join(", ")})` : `${who} ยืนยันผลคัดแยก`;
     case "kb": return e.kb ? `${who} ผูกกับ ${e.kb}` : `${who} เลิกผูกบทความ`;
     default: return e.type;
@@ -626,6 +645,113 @@ setInterval(() => {
   if (["queue", "report"].includes(page) && !typing && !document.querySelector("dialog[open]")) render();
 }, 30_000);
 
+// ---------- โหมด AI ----------
+// AI แค่เสนอ: คัดแยก (ยังต้องกดยืนยัน), ร่างคำตอบ (ใส่ในช่องตอบให้แก้ก่อนส่ง), ร่างบทความ (ใส่ในฟอร์มให้ตรวจก่อนบันทึก)
+const cfg = window.AI_DASHBOARD_CONFIG || {};
+const aiBusy = new Set();
+let wasActive = null;
+const ai = createAiMode({ apiBase: cfg.apiBase, project: "helpdesk", keywordHash: cfg.keywordHash, onChange: () => {
+  updateAiUi();
+  if (wasActive !== null && wasActive !== ai.active) render();
+  wasActive = ai.active;
+} });
+const toBase64 = (blob) => new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => res(String(r.result).split(",")[1] || "");
+  r.onerror = () => rej(r.error);
+  r.readAsDataURL(blob);
+});
+/** รูปที่แนบของเรื่องนี้ (ตัวอย่างอยู่ใน samples/, ที่อัปโหลดเองอยู่ใน IndexedDB) */
+async function ticketImages(t) {
+  const out = [];
+  for (const a of t.attachments) {
+    try {
+      const blob = a.url ? await (await fetch(a.url)).blob() : await idb.get(a.key);
+      if (blob) out.push(blob);
+    } catch { /* ไม่มีไฟล์ */ }
+  }
+  return out;
+}
+async function runAiTriage(id, files) {
+  const key = `${id}:triage`;
+  const t0 = state.tickets.find((x) => x.id === id);
+  if (!t0 || aiBusy.has(key)) return;
+  aiBusy.add(key); render();
+  const images = [];
+  let total = 0, skipped = 0;
+  for (const b of files ?? await ticketImages(t0)) {
+    const type = b.type || "image/png";
+    if (!IMAGE_TYPES.includes(type) || images.length >= MAX_IMAGES || total + b.size > MAX_IMAGE_BYTES) { skipped++; continue; }
+    total += b.size;
+    images.push({ mediaType: type, data: await toBase64(b) });
+  }
+  const r = await ai.ask("/api/helpdesk/triage", { ticket: ticketForAi(t0), images });
+  aiBusy.delete(key);
+  if (!r.ok) { toast(`AI คัดแยกไม่สำเร็จ: ${r.error} (ใช้ผลเดิมต่อ)`); render(); return; }
+  try {
+    const { changes } = applyAiTriage(state, id, r.data.triage, { model: r.data.model }, now());
+    save();
+    toast(`${modelName(r.data.model)} คัดแยกแล้ว${changes.length ? ` · เปลี่ยน${changes.map((c) => FIELD_NAMES[c.field]).join(", ")}` : " · ตรงกับค่าเดิม"}${skipped ? ` · ไม่ได้ส่งรูป ${skipped} รูป (ใหญ่เกิน)` : ""} · ${remainingText(r.data.quota)}`);
+  } catch (e) { toast(e.message); }
+  render();
+}
+async function runAiReply(id) {
+  const key = `${id}:reply`;
+  const t = state.tickets.find((x) => x.id === id);
+  if (!t || aiBusy.has(key)) return;
+  const kb = [t.kb, ...suggestKb(kbIndex(state), t, 3).filter((x) => x.score >= 0.12).map((x) => x.id)]
+    .filter((k, i, a) => k && a.indexOf(k) === i).slice(0, 3).map((k) => state.kb.find((a) => a.id === k)).filter(Boolean)
+    .map((a) => ({ id: a.id, title: a.title, cause: a.cause, steps: a.steps }));
+  aiBusy.add(key); render();
+  const r = await ai.ask("/api/helpdesk/reply", { ticket: ticketForAi(t), conversation: conversationForAi(t), kb });
+  aiBusy.delete(key);
+  if (!r.ok) { toast(`AI ร่างไม่สำเร็จ: ${r.error}`); render(); return; }
+  replyDraft = { id, text: r.data.reply, internal: false };
+  render();
+  $("#rText")?.focus();
+  toast(`${modelName(r.data.model)} ร่างแล้ว${r.data.kbId ? ` (อ้างอิง ${r.data.kbId})` : ""}${r.data.asksForInfo ? " · ขอข้อมูลเพิ่ม" : ""} ตรวจและแก้ก่อนกดส่ง · ${remainingText(r.data.quota)}`);
+}
+async function runAiKb(t, btn) {
+  btn.disabled = true; btn.classList.add("busy"); btn.textContent = "AI กำลังร่าง…";
+  const r = await ai.ask("/api/helpdesk/kb", { ticket: ticketForAi(t), conversation: conversationForAi(t) });
+  btn.disabled = false; btn.classList.remove("busy"); btn.textContent = "ให้ AI ร่างใหม่";
+  if (!r.ok) { $("#kError").textContent = `AI ร่างไม่สำเร็จ: ${r.error}`; btn.hidden = !ai.active; return; }
+  const d = r.data.draft;
+  $("#kTitle").value = d.title; $("#kKeywords").value = d.keywords.join(", ");
+  $("#kSymptoms").value = d.symptoms; $("#kCause").value = d.cause; $("#kSteps").value = d.steps.join("\n");
+  $("#kError").textContent = "";
+  $("#kbHint").textContent = `${modelName(r.data.model)} ร่างจาก ${t.id} แล้ว ตรวจความถูกต้องก่อนบันทึก · ${remainingText(r.data.quota)}`;
+}
+function updateAiUi() {
+  const pill = $("#aiPill");
+  pill.className = `pill ${ai.active ? "on" : "off"}`;
+  pill.textContent = ai.active ? `AI · ${modelName(ai.model)}${ai.status ? ` · ${remainingText(ai.status)}` : ""}` : "โหมดออฟไลน์";
+}
+function openAiDialog() {
+  const on = ai.active;
+  $("#aiOff").hidden = on; $("#aiOn").hidden = !on;
+  $("#btnAiOn").hidden = on; $("#btnAiOff").hidden = !on;
+  $("#aiOnText").textContent = on ? `เปิดอยู่: ${modelName(ai.model)} · ${remainingText(ai.status) || ""}` : "";
+  $("#aiError").textContent = "";
+  $("#aiForm").keyword.value = "";
+  $("#aiDialog").showModal();
+}
+$("#aiPill").addEventListener("click", openAiDialog);
+$("#btnAiOff").addEventListener("click", () => { ai.lock(); $("#aiDialog").close(); toast("กลับเป็นโหมดออฟไลน์แล้ว"); });
+$("#aiForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = e.target.keyword.value.trim();
+  if (!text || !(await ai.isKeyword(text))) { $("#aiError").textContent = "คีย์เวิร์ดไม่ถูกต้อง"; return; }
+  const btn = $("#btnAiOn");
+  btn.disabled = true; btn.textContent = "กำลังเชื่อมต่อ…";
+  const r = await ai.unlock(text);
+  btn.disabled = false; btn.textContent = "เปิดโหมด AI";
+  if (!r.ok) { $("#aiError").textContent = r.message; return; }
+  $("#aiDialog").close();
+  toast(`เปิดโหมด AI แล้ว · ${remainingText(ai.status)}`);
+});
 initQueueFilters();
 initNewForm();
 render();
+updateAiUi();
+ai.checkStatus();

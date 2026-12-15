@@ -139,6 +139,25 @@ export function updateTriage(state, id, next, { by = ME, note = "" } = {}, at) {
   return { ticket: t, changes };
 }
 
+/**
+ * ใช้ผลคัดแยกจาก AI (ผ่าน normalizeTriage แล้ว): แทนค่าเดิม แต่ยังไม่ถือว่ายืนยัน คนต้องกดยืนยันเอง
+ * บันทึกว่าค่าไหนเปลี่ยนจากเดิม (เช่น จากกฎคำสำคัญ) จะได้เห็นว่า AI คิดต่างตรงไหน
+ */
+export function applyAiTriage(state, id, ai, { model = "" } = {}, at) {
+  const t = find(state, id);
+  if (ai?.source !== "ai") throw new Error("ผลคัดแยกไม่ถูกต้อง");
+  const changes = [];
+  for (const k of Object.keys(FIELDS)) {
+    if (!FIELDS[k](ai[k])) throw new Error(`${FIELD_NAMES[k]}ไม่ถูกต้อง`);
+    if (ai[k] !== t[k]) changes.push({ field: k, from: t[k], to: ai[k] });
+    t[k] = ai[k];
+  }
+  t.triage = { ...ai, model, confirmed: false };
+  const text = [ai.summary && `สรุป: ${ai.summary}`, ...ai.reasons, ai.screenshotText && `ภาพหน้าจอ: ${ai.screenshotText}`].filter(Boolean).join("\n");
+  push(t, at, { type: "triage", by: "system", source: "ai", model, text, changes });
+  return { ticket: t, changes };
+}
+
 // ---------- คลังความรู้ ----------
 export const kbIndex = (state) => buildIndex(state.kb.map((a) => ({ id: a.id, text: kbText(a) })));
 /** บทความที่น่าจะใช้แก้ ticket นี้ */

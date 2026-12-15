@@ -1,4 +1,4 @@
-# AI Sales Dashboard (+ backend ของ OPD Flow Dashboard และ AI Invoice Matching)
+# AI Sales Dashboard (+ backend ของ OPD Flow Dashboard, AI Invoice Matching และ AI ERP Helpdesk)
 
 Dashboard ยอดขายที่ **พิมพ์ถาม AI เป็นภาษาไทยแล้วได้คำตอบพร้อมกราฟ** โดย AI ดึงข้อมูลผ่าน MCP (Model Context Protocol) server
 
@@ -10,13 +10,16 @@ backend ตัวนี้ให้บริการสามโปรเจก
 - `/api/invoice/extract` AI Invoice Matching: Claude อ่านใบแจ้งหนี้จาก PDF/รูป (structured outputs ตาม JSON schema) แล้วหน้าเว็บตรวจกับ PO ต่อเอง
 - `/api/invoice/email` AI Invoice Matching: Claude ร่างอีเมลถึงผู้ขายจากประเด็นที่ระบบตรวจพบ
 - `/api/invoice/ask` AI Invoice Matching: แชทถามเรื่องคิวใบแจ้งหนี้ ผ่าน Invoice MCP server (หน้าเว็บส่งคิวมาด้วย ไม่ส่งไฟล์และประวัติ)
+- `/api/helpdesk/triage` AI ERP Helpdesk: Claude คัดแยกเรื่อง (โมดูล หมวด ความเร่งด่วน) โดยอ่านภาพหน้าจอที่แนบด้วย (structured outputs) ผู้รับผิดชอบคำนวณจากโมดูล ไม่ให้ AI เลือกคน
+- `/api/helpdesk/reply` AI ERP Helpdesk: ร่างคำตอบถึงผู้แจ้งจากบทสนทนาและบทความคลังความรู้ (ใส่ในช่องตอบให้แก้ก่อนส่ง)
+- `/api/helpdesk/kb` AI ERP Helpdesk: ร่างบทความคลังความรู้จากเรื่องที่แก้แล้ว (ตัดชื่อคน เลขเอกสาร)
 
 ข้อมูล: ยอดขายจำลองปี 2026 จากไฟล์ `sales_data_2026.xlsx` (10,678 รายการ, 4 สาขา, 4 หมวด, 13 สินค้า, 10 พนักงาน)
 
 ## โหมดออฟไลน์ กับ โหมด AI จริง
 
 ทุกหน้า **ทำงานแบบออฟไลน์เป็นค่าเริ่มต้น** (ไม่มีค่าใช้จ่าย)
-พิมพ์คีย์เวิร์ด **"ขอลอง demo api หน่อย"** ในช่องแชท (หน้า Invoice: กดป้าย "โหมดออฟไลน์" ที่หัวเว็บ) เพื่อสลับเป็น AI จริง (Claude Haiku 5.5)
+พิมพ์คีย์เวิร์ด **"ขอลอง demo api หน่อย"** ในช่องแชท (หน้า Invoice และ Helpdesk: กดป้าย "โหมดออฟไลน์" ที่หัวเว็บ) เพื่อสลับเป็น AI จริง (Claude Haiku 5.5)
 
 - หน้าเว็บเก็บแค่ SHA-256 ของคีย์เวิร์ด (`keywordHash` ใน `config.js`) ตัวจริงอยู่ใน `DEMO_KEYWORD` ของ backend
   ไม่สนช่องว่าง ตัวพิมพ์ และคำลงท้าย เช่น ครับ/หน่อย เปลี่ยนคีย์เวิร์ดด้วย `node scripts/keyword-hash.js "คำใหม่"` แล้วแก้ทั้ง config.js และ env
@@ -78,7 +81,9 @@ backend ตัวนี้ให้บริการสามโปรเจก
 | `public/projects/invoice-matching/lib/match.js` | 3-way matching (ราคา จำนวน VAT เลขผู้เสียภาษี ใบซ้ำ) ใช้ทั้งเบราว์เซอร์และ test |
 | `scripts/make-invoices.cjs` | สร้างใบแจ้งหนี้ตัวอย่าง (PDF + รูปถ่าย + ภาพตัวอย่าง) จากข้อมูลสมมติด้วย Playwright |
 | `backend/quota.js` | โควตาวันละ/เดือนละ ต่อโปรเจกต์ (หน่วยความจำ หรือ Upstash Redis) |
-| `backend/server.js` | Express: `/api/status`, `/api/unlock`, `/api/ask`, `/api/opd/ask`, `/api/invoice/extract`, `/api/invoice/email`, `/api/invoice/ask`, CORS, เสิร์ฟหน้าเว็บ |
+| `backend/helpdesk.js` | Helpdesk: คัดแยก (รูปหน้าจอไม่เกิน 3 รูป รวม 5 MB), ร่างคำตอบ, ร่างบทความ ด้วย structured outputs |
+| `public/projects/erp-helpdesk/lib/ai-prompts.js` | Helpdesk: schema, prompt, ตรวจข้อมูลจากเบราว์เซอร์ (ไม่รับชื่อ/อีเมลผู้แจ้ง) และทำความสะอาดผลของ AI |
+| `backend/server.js` | Express: `/api/status`, `/api/unlock`, `/api/ask`, `/api/opd/ask`, `/api/invoice/*`, `/api/helpdesk/*`, CORS, เสิร์ฟหน้าเว็บ |
 | `scripts/keyword-hash.js` | สร้าง `keywordHash` ของคีย์เวิร์ดเปิดโหมด AI |
 | `scripts/import-xlsx.js` | แปลง Excel เป็น `data/sales.json` |
 | `test/*.test.js` | ทดสอบวงจร AI ด้วย Claude จำลอง (ไม่ต้องมี API key), โควตา, OPD MCP server, โหมดออฟไลน์ |
@@ -92,7 +97,7 @@ backend ตัวนี้ให้บริการสามโปรเจก
 cd projects/ai-sales-dashboard
 npm install
 cp .env.example .env    # แล้วใส่ ANTHROPIC_API_KEY
-npm start               # http://localhost:3000, /opd/ และ /invoice/
+npm start               # http://localhost:3000, /opd/, /invoice/ และ /helpdesk/
 npm test
 ```
 
@@ -132,6 +137,7 @@ claude mcp add sales -- node /path/to/phoonyawee.github.io/projects/ai-sales-das
   เปลี่ยนเป็นโมเดลอื่นได้ด้วย `CLAUDE_MODEL` (โมเดลที่ไม่ใช่ Haiku จะเปิด server-side fallback ให้เอง)
 - OPD: รับเฉพาะช่องเลขคิว คลินิก ประเภท สิทธิ์ เวลา และผลลัพธ์ แถวที่ผิดถูกตัดทิ้ง ไม่บันทึกและไม่ log ข้อมูลคนไข้
 - Invoice: ไฟล์ไม่เกิน 5 MB ชนิด PDF/JPG/PNG/WEBP และหัวไฟล์ต้องตรงกับชนิด ส่งให้ Claude อ่านแล้วทิ้ง ไม่บันทึกไฟล์
+- Helpdesk: ไม่ส่งชื่อหรืออีเมลผู้แจ้งให้ AI (บทสนทนาระบุแค่บทบาท), ข้อความใน ticket อยู่ในแท็กข้อมูลและแปลง `<` `>` กันปิดแท็กเอง, AI ตั้งธงเมื่อข้อความพยายามสั่ง AI; ผลทุกอย่างเป็นข้อเสนอ คนต้องยืนยัน
   1 เอกสาร = 1 โควตา, 1 อีเมล = 1 โควตา (effort low) ข้อความบนเอกสารถือเป็นข้อมูล ไม่ใช่คำสั่ง และผลถูกบังคับให้ตรง schema
   ตัวเลขที่ AI อ่านได้ไม่ถูกเชื่อทันที หน้าเว็บตรวจยอด VAT และเลขผู้เสียภาษีซ้ำเสมอ ช่องที่ AI ไม่แน่ใจจะขึ้นเตือนให้ตรวจกับเอกสาร
 - prompt ระบบและรายการ tools เหมือนเดิมทุกครั้ง จึงใช้ prompt caching ลดค่าใช้จ่ายได้

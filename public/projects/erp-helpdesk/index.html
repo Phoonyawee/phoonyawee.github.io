@@ -24,6 +24,7 @@
     <a href="#report" data-tab="report">SLA และรายงาน</a>
   </nav>
   <span class="clock" id="clock" title="เวลาที่ใช้คำนวณ SLA"></span>
+  <button type="button" class="pill off" id="aiPill" aria-haspopup="dialog">โหมดออฟไลน์</button>
   <details class="menu">
     <summary class="btn ghost">ข้อมูล</summary>
     <div class="menu-list">
@@ -121,13 +122,34 @@
     <label class="wide">สาเหตุ<textarea id="kCause" rows="2" maxlength="1000"></textarea></label>
     <label class="wide">วิธีแก้ (บรรทัดละ 1 ขั้น)<textarea id="kSteps" rows="5" maxlength="3000"></textarea></label>
     <p class="form-error" id="kError" role="alert"></p>
-    <div class="row end"><button type="button" class="btn ghost" data-close>ยกเลิก</button><button class="btn" value="ok">บันทึกบทความ</button></div>
+    <div class="row end"><button type="button" class="btn ghost" id="kAi" hidden>ให้ AI ร่างใหม่</button><button type="button" class="btn ghost" data-close>ยกเลิก</button><button class="btn" value="ok">บันทึกบทความ</button></div>
+  </form>
+</dialog>
+
+<dialog id="aiDialog">
+  <form method="dialog" id="aiForm">
+    <h2>โหมด AI</h2>
+    <div id="aiOff">
+      <p class="hint">ให้ Claude คัดแยกเรื่องโดยอ่านภาพหน้าจอที่แนบมาด้วย ร่างคำตอบถึงผู้แจ้ง และร่างบทความคลังความรู้ ใช้ได้วันละ 10 ครั้ง (นับทุกครั้งที่เรียก AI ถ้า AI ทำไม่สำเร็จจะไม่นับ)</p>
+      <label class="wide">คีย์เวิร์ด <input name="keyword" autocomplete="off" placeholder="พิมพ์คีย์เวิร์ดเพื่อเปิดโหมด AI"></label>
+    </div>
+    <div id="aiOn" hidden>
+      <p id="aiOnText"></p>
+      <p class="hint">ส่งให้ AI เฉพาะหัวเรื่อง รายละเอียด แผนก บทสนทนา และรูปที่แนบ ไม่ส่งชื่อหรืออีเมลผู้แจ้ง และไม่ได้เก็บไว้ ผลของ AI เป็นข้อเสนอ ทีม support ต้องตรวจและยืนยันเอง</p>
+    </div>
+    <p class="form-error" id="aiError" role="alert"></p>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close>ปิด</button>
+      <button type="button" class="btn ghost" id="btnAiOff" hidden>กลับเป็นออฟไลน์</button>
+      <button class="btn" id="btnAiOn">เปิดโหมด AI</button>
+    </div>
   </form>
 </dialog>
 
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="vendor/chart.umd.min.js"></script>
+<script src="config.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

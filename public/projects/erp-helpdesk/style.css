@@ -395,3 +395,11 @@ a.btn { text-decoration: none; }
   .brand h1 { white-space: nowrap; }
   .clock { order: 4; width: 100%; }
 }
+/* โหมด AI */
+.ai-sum { font-size: 14px; margin: 0 0 6px; }
+.ai-shot, .ai-missing { font-size: 13px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
+.ai-missing .reasons { margin-top: 4px; }
+.reply-box .push { flex: 1; }
+.reply-box .row .btn { margin-left: 0; }
+.card-head .ai-tag { margin-left: auto; }
+@media (max-width: 860px) { .top .pill { margin-left: auto; } .top .pill ~ .menu { margin-left: 0; } }
