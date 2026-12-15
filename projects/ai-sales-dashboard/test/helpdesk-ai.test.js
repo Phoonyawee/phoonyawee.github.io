@@ -121,3 +121,27 @@ test("ร่างคำตอบ: ส่งบทสนทนาและบท
   assert.deepEqual(k.draft.steps, ["เปิดงวด", "post ใหม่"]);
   assert.match(c2.calls[0].system, /ตัดชื่อคน/);
 });
+
+test("ร่างคำตอบ: บอก AI สถานะและไฟล์แนบที่มีจริง (ผู้แจ้งเขียนว่า 'ตามแนบ' แต่ไม่ได้แนบ)", async () => {
+  const s = W.sampleState(0);
+  const t = s.tickets.find((x) => x.id === "TK-0055");
+  assert.equal(t.attachments.length, 0);
+  const sent = ticketForAi(t);
+  assert.equal(sent.status, "waiting");
+  assert.equal(sent.attachments, 0);
+  const payload = checkReplyPayload({ ticket: sent, conversation: conversationForAi(t), kb: [] });
+  const c = fakeClient({ reply: "ติดตามครับ", kb_id: null, asks_for_info: true });
+  await aiReply({ client: c, ...payload, model: MODEL });
+  const prompt = c.calls[0].messages[0].content;
+  assert.match(prompt, /สถานะตอนนี้: รอข้อมูลจากผู้แจ้ง/);
+  assert.match(prompt, /ไฟล์แนบที่ระบบได้รับจริง: ไม่มี/);
+  assert.match(c.calls[0].system, /ห้ามขอบคุณหรือบอกว่าได้รับไฟล์/);
+  assert.match(c.calls[0].system, /ห้ามเปลี่ยนไปขอเรื่องอื่นแทน/);
+  // ข้อความล่าสุดเป็นของทีม (ขอข้อมูลไว้แล้ว)
+  assert.equal(payload.conversation.at(-1).role, "agent");
+  // ค่าแปลกจากเบราว์เซอร์
+  assert.equal(checkTicket({ subject: "a", status: "hacked", attachments: -3 }).status, null);
+  assert.equal(checkTicket({ subject: "a", attachments: -3 }).attachments, null);
+  assert.equal(checkTicket({ subject: "a", attachments: 99 }).attachments, 10);
+  assert.equal(checkTicket({ subject: "a", attachments: 2 }).attachments, 2);
+});
