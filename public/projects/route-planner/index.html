@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Delivery Route Planner</title>
+<meta name="description" content="วางเส้นทางรถส่งของหลายคันอัตโนมัติ คำนึงถึงน้ำหนักที่รถรับได้และช่วงเวลาที่ลูกค้าสะดวกรับ ข้อมูลตัวอย่างสมมติทั้งหมด ข้อมูลอยู่ในเบราว์เซอร์เท่านั้น">
+<link rel="preload" href="fonts/noto-sans-thai-thai.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div>
+      <h1>Route Planner</h1>
+      <p class="sub"><span class="txt">วางเส้นทางรถส่งของ · <b id="dayLabel"></b></span> <span id="sampleBadge" class="tag sample" hidden>ข้อมูลสมมติ</span></p>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="หน้า">
+    <a href="#map" data-tab="map">แผนที่</a>
+    <a href="#timeline" data-tab="timeline">ไทม์ไลน์</a>
+    <a href="#orders" data-tab="orders">ออเดอร์ <span class="count" id="tabLate"></span></a>
+    <a href="#fleet" data-tab="fleet">รถและสมมติฐาน</a>
+  </nav>
+  <details class="menu">
+    <summary class="btn ghost">ข้อมูล</summary>
+    <div class="menu-list">
+      <button type="button" data-action="optimize">จัดเส้นทางใหม่</button>
+      <hr>
+      <button type="button" data-action="reset">โหลดตัวอย่างใหม่</button>
+    </div>
+  </details>
+</header>
+
+<main>
+  <div class="banner" id="staleBanner" role="status" hidden>
+    <span class="ico warning" aria-hidden="true">!</span>
+    <span>ข้อมูลรถหรือออเดอร์เปลี่ยนไปแล้ว เส้นทางที่เห็นอยู่ยังเป็นแผนเดิม</span>
+    <button type="button" class="btn small" data-action="optimize">จัดเส้นทางใหม่</button>
+  </div>
+
+  <section class="kpis" id="kpis"></section>
+
+  <!-- แผนที่ -->
+  <section id="view-map" class="view" hidden>
+    <div class="map-grid">
+      <section class="card map-card">
+        <div class="card-head">
+          <h2>แผนที่เส้นทาง</h2>
+          <p class="hint">เส้นตรงเชื่อมจุดตามลำดับที่ไป (ไม่ใช่แนวถนนจริง) · เส้นประ = ขากลับคลัง</p>
+        </div>
+        <div id="routeMap" role="region" aria-label="แผนที่จุดส่งของ"></div>
+      </section>
+      <section class="card routes-card">
+        <div class="card-head"><h2>เส้นทางของแต่ละคัน</h2><button type="button" class="link" id="showAll" hidden>แสดงทุกคัน</button></div>
+        <div id="routeList"></div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ไทม์ไลน์ -->
+  <section id="view-timeline" class="view" hidden>
+    <section class="card">
+      <div class="card-head"><h2>ตารางเวลาของรถแต่ละคัน</h2><p class="hint">ชี้ที่แต่ละช่วงเพื่อดูรายละเอียด</p></div>
+      <div id="gantt"></div>
+    </section>
+    <div class="grid" id="fleetCharts"></div>
+  </section>
+
+  <!-- ออเดอร์ -->
+  <section id="view-orders" class="view" hidden>
+    <section class="card">
+      <div class="card-head"><h2>ออเดอร์วันนี้</h2><p class="hint">กดที่แถวเพื่อดูบนแผนที่</p></div>
+      <div class="filters">
+        <label><span>รถ</span><select id="fVehicle"><option value="">ทุกคัน</option></select></label>
+        <label><span>สถานะ</span><select id="fFit">
+          <option value="">ทั้งหมด</option><option value="late">สาย</option><option value="early">ถึงก่อน ต้องรอ</option><option value="ontime">ตรงเวลา</option><option value="unassigned">จัดไม่ได้</option>
+        </select></label>
+        <label class="grow"><span>ค้นหา</span><input type="search" id="fText" placeholder="เลขที่ / ชื่อร้าน / ย่าน / สินค้า"></label>
+      </div>
+      <div class="table-wrap">
+        <table class="orders-table">
+          <thead><tr><th>เลขที่</th><th class="left">ร้าน</th><th class="left hide-m">สินค้า</th><th>น้ำหนัก</th><th class="left">ช่วงรับของ</th><th class="left">รถ</th><th>ถึงประมาณ</th><th class="left">สถานะ</th></tr></thead>
+          <tbody id="orderBody"></tbody>
+        </table>
+      </div>
+      <p class="hint empty-note" id="orderEmpty" hidden>ไม่มีออเดอร์ตามตัวกรองนี้</p>
+    </section>
+  </section>
+
+  <!-- รถและสมมติฐาน -->
+  <section id="view-fleet" class="view" hidden>
+    <section class="card">
+      <div class="card-head"><h2>รถส่งของ</h2><p class="hint">แก้แล้วกด "จัดเส้นทางใหม่" ปิดรถคันไหน ระบบจะจัดงานให้คันที่เหลือ</p></div>
+      <div class="table-wrap">
+        <table class="fleet-table">
+          <thead><tr><th>ใช้งาน</th><th class="left">รถ</th><th class="left">คนขับ</th><th>รับได้ (กก.)</th><th>เริ่มงาน</th><th>เลิกงาน</th><th>ค่าน้ำมัน+สึกหรอ (บาท/กม.)</th><th>ค่าแรง (บาท/ชม.)</th></tr></thead>
+          <tbody id="fleetBody"></tbody>
+        </table>
+      </div>
+      <p class="form-error" id="fleetError" role="alert"></p>
+    </section>
+    <section class="card" id="assumptions"></section>
+  </section>
+
+  <footer class="foot">
+    ข้อมูลตัวอย่างเป็นเรื่องสมมติ (ร้าน นพเก้า ฟู้ดซัพพลาย ร้านค้า ผู้ติดต่อ และเบอร์โทรไม่มีอยู่จริง พิกัดสุ่มรอบย่านจริงเพื่อให้แผนที่ดูสมจริงเท่านั้น) · ข้อมูลอยู่ในเบราว์เซอร์นี้เท่านั้น<br>
+    ระยะทางและเวลาเป็นค่าประมาณจากระยะเส้นตรง ไม่ใช่เส้นทางถนนหรือสภาพจราจรจริง · แผนที่ © ผู้ร่วมพัฒนา OpenStreetMap
+  </footer>
+</main>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/chart.umd.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

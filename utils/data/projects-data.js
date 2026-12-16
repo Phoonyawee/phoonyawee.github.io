@@ -1,5 +1,16 @@
 export const projectsData = [
   {
+    id: 10,
+    name: "AI Delivery Route Planner",
+    description:
+      "A daily route planner for a fictional food wholesaler delivering to 46 cafes, bakeries and restaurants around Bangkok with 4 vehicles. Each vehicle has a weight capacity, a shift and its own cost per km and per hour; each order has a delivery time window and an unloading time. The solver (regret insertion, then relocate, swap and 2-opt improvement) never overloads a vehicle and avoids late arrivals with penalties, and the vehicle leaves the depot as late as possible to avoid waiting. Routes are drawn on an OpenStreetMap map with one colour per vehicle, with a per-vehicle timeline (driving, waiting, unloading, late), KPIs for distance, cost, on-time rate and load, and a comparison against loading orders in sequence (36.8% shorter, 21 late stops down to 0 on the sample). Edit vehicles or switch one off and re-plan to see what changes. Distances are straight-line estimates times a road factor with slower rush hours, not real road routing; everything runs in the browser.",
+    tools: ["JavaScript", "Leaflet", "Chart.js", "Algorithms", "Logistics"],
+    role: "Full Stack Developer",
+    code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/public/projects/route-planner",
+    demo: "/projects/route-planner/",
+    image: "/image/route-planner.png",
+  },
+  {
     id: 9,
     name: "AI ERP Helpdesk",
     description:
