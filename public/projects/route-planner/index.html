@@ -28,6 +28,11 @@
     <summary class="btn ghost">ข้อมูล</summary>
     <div class="menu-list">
       <button type="button" data-action="optimize">จัดเส้นทางใหม่</button>
+      <button type="button" data-action="unlock-all">ปลดล็อกลำดับทุกคัน</button>
+      <hr>
+      <button type="button" data-action="add-order">เพิ่มออเดอร์</button>
+      <button type="button" data-action="import-csv">นำเข้าออเดอร์จาก CSV</button>
+      <button type="button" data-action="print">พิมพ์ใบงานทุกคัน</button>
       <hr>
       <button type="button" data-action="reset">โหลดตัวอย่างใหม่</button>
     </div>
@@ -37,9 +42,11 @@
 <main>
   <div class="banner" id="staleBanner" role="status" hidden>
     <span class="ico warning" aria-hidden="true">!</span>
-    <span>ข้อมูลรถหรือออเดอร์เปลี่ยนไปแล้ว เส้นทางที่เห็นอยู่ยังเป็นแผนเดิม</span>
-    <button type="button" class="btn small" data-action="optimize">จัดเส้นทางใหม่</button>
+    <span id="bannerText"></span>
+    <button type="button" class="btn small" id="bannerBtn" data-action="optimize">จัดเส้นทางใหม่</button>
   </div>
+
+  <section class="card simbar" id="simBar" aria-label="จำลองวันทำงาน" hidden></section>
 
   <section class="kpis" id="kpis"></section>
 
@@ -72,17 +79,18 @@
   <!-- ออเดอร์ -->
   <section id="view-orders" class="view" hidden>
     <section class="card">
-      <div class="card-head"><h2>ออเดอร์วันนี้</h2><p class="hint">กดที่แถวเพื่อดูบนแผนที่</p></div>
+      <div class="card-head"><h2>ออเดอร์วันนี้</h2><p class="hint"><span id="orderCount"></span> · กดที่แถวเพื่อดูบนแผนที่</p>
+        <div class="head-actions"><button type="button" class="btn ghost small" data-action="import-csv">นำเข้า CSV</button><button type="button" class="btn small" data-action="add-order">+ เพิ่มออเดอร์</button></div></div>
       <div class="filters">
         <label><span>รถ</span><select id="fVehicle"><option value="">ทุกคัน</option></select></label>
         <label><span>สถานะ</span><select id="fFit">
-          <option value="">ทั้งหมด</option><option value="late">สาย</option><option value="early">ถึงก่อน ต้องรอ</option><option value="ontime">ตรงเวลา</option><option value="unassigned">จัดไม่ได้</option>
+          <option value="">ทั้งหมด</option><option value="late">สาย</option><option value="early">ถึงก่อน ต้องรอ</option><option value="ontime">ตรงเวลา</option><option value="failed">ส่งไม่สำเร็จ</option><option value="unassigned">ยังไม่ได้ลงรถ</option><option value="cancelled">ยกเลิกแล้ว</option>
         </select></label>
         <label class="grow"><span>ค้นหา</span><input type="search" id="fText" placeholder="เลขที่ / ชื่อร้าน / ย่าน / สินค้า"></label>
       </div>
       <div class="table-wrap">
         <table class="orders-table">
-          <thead><tr><th>เลขที่</th><th class="left">ร้าน</th><th class="left hide-m">สินค้า</th><th>น้ำหนัก</th><th class="left">ช่วงรับของ</th><th class="left">รถ</th><th>ถึงประมาณ</th><th class="left">สถานะ</th></tr></thead>
+          <thead><tr><th>เลขที่</th><th class="left">ร้าน</th><th class="left hide-m">สินค้า</th><th>น้ำหนัก</th><th class="left">ช่วงรับของ</th><th class="left">รถ</th><th>ถึงประมาณ</th><th class="left">สถานะ</th><th><span class="sr-only">จัดการ</span></th></tr></thead>
           <tbody id="orderBody"></tbody>
         </table>
       </div>
@@ -112,6 +120,54 @@
 </main>
 
 <div class="toast" id="toast" role="status" hidden></div>
+
+<!-- ฟอร์มออเดอร์ -->
+<dialog id="orderDialog" class="dlg" aria-labelledby="orderTitle">
+  <form id="orderForm" novalidate>
+    <h2 id="orderTitle">เพิ่มออเดอร์</h2>
+    <label class="field"><span>ร้านลูกค้า</span><select id="ofCustomer"></select></label>
+    <div class="field"><span>สินค้า</span><div id="ofItems"></div><button type="button" class="link" id="ofAddItem">+ เพิ่มสินค้า</button></div>
+    <div class="two">
+      <label class="field"><span>ช่วงรับของ</span><select id="ofWindow"></select></label>
+      <label class="field"><span>รถที่ต้องใช้</span><select id="ofVehicle"></select></label>
+    </div>
+    <div class="two" id="ofCustom" hidden>
+      <label class="field"><span>รับได้ตั้งแต่</span><input type="time" id="ofOpen"></label>
+      <label class="field"><span>ถึง</span><input type="time" id="ofClose"></label>
+    </div>
+    <label class="field"><span>หมายเหตุถึงคนขับ</span><input type="text" id="ofNote" maxlength="200" placeholder="เช่น ฝากไว้กับ รปภ. ได้"></label>
+    <p class="hint" id="ofSummary"></p>
+    <p class="form-error" id="orderError" role="alert"></p>
+    <div class="dlg-actions"><button type="submit" class="btn ghost" value="cancel" formnovalidate>ยกเลิก</button><button type="submit" class="btn" value="ok">บันทึก</button></div>
+  </form>
+</dialog>
+
+<dialog id="cancelDialog" class="dlg small" aria-labelledby="cancelTitle">
+  <form id="cancelForm" novalidate>
+    <h2 id="cancelTitle">ยกเลิกออเดอร์?</h2>
+    <p class="hint" id="cancelText"></p>
+    <label class="field"><span>เหตุผล (ไม่บังคับ)</span><input type="text" id="cancelReason" maxlength="100" placeholder="เช่น ลูกค้าขอเลื่อนเป็นพรุ่งนี้"></label>
+    <div class="dlg-actions"><button type="submit" class="btn ghost" value="back">ไม่ยกเลิก</button><button type="submit" class="btn danger" value="ok">ยกเลิกออเดอร์</button></div>
+  </form>
+</dialog>
+
+<dialog id="csvDialog" class="dlg wide" aria-labelledby="csvTitle">
+  <form id="csvForm" novalidate>
+    <h2 id="csvTitle">นำเข้าออเดอร์จาก CSV</h2>
+    <p class="hint">คอลัมน์: <code>ref, customer, product, qty, window, note, vehicle</code> (หัวภาษาไทยก็ได้: เลขอ้างอิง, ลูกค้า, สินค้า, จำนวน, ช่วงรับของ, หมายเหตุ, รถ)
+      แถวที่มี ref เดียวกันรวมเป็นออเดอร์เดียว · ร้านใช้รหัสหรือชื่อที่มีในรายชื่อลูกค้า · ไม่ระบุช่วงรับของ = ใช้ช่วงประจำของร้าน · ข้อมูลอยู่ในเบราว์เซอร์นี้เท่านั้น</p>
+    <div class="csv-src">
+      <label class="btn ghost small file"><input type="file" id="csvFile" accept=".csv,text/csv"> เลือกไฟล์ CSV</label>
+      <button type="button" class="btn ghost small" id="csvTemplate">ดาวน์โหลดแม่แบบ</button>
+      <button type="button" class="link" id="csvSample">ใส่ตัวอย่าง</button>
+    </div>
+    <label class="field"><span>หรือวางข้อความ CSV</span><textarea id="csvText" rows="5" spellcheck="false"></textarea></label>
+    <div id="csvPreview" aria-live="polite"></div>
+    <div class="dlg-actions"><button type="submit" class="btn ghost" value="back">ปิด</button><button type="submit" class="btn" value="ok" id="csvImport" disabled>นำเข้า</button></div>
+  </form>
+</dialog>
+
+<div id="printArea"></div>
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="vendor/chart.umd.min.js"></script>

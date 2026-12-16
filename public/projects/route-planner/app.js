@@ -1,10 +1,11 @@
 // AI Delivery Route Planner: หน้าเว็บ (โหมดออฟไลน์ ทำงานในเบราว์เซอร์ทั้งหมด)
 // ตรรกะอยู่ใน lib/ (ใช้ร่วมกับ Node และชุดทดสอบ) ไฟล์นี้ดูแลเฉพาะหน้าจอ แผนที่ การเก็บข้อมูล และการกดปุ่ม
 /* global L */
-import { WINDOWS } from "./lib/catalog.js";
+import { WINDOWS, PRODUCTS, serviceMinutes } from "./lib/catalog.js";
 import { DEFAULT_MODEL, hhmm, parseHhmm } from "./lib/geo.js";
-import { PENALTY } from "./lib/solver.js";
-import { sampleState, optimize, isStale, orderRows, savings, updateVehicle, activeVehicles } from "./lib/workflow.js";
+import { PENALTY, FAIL_MIN } from "./lib/solver.js";
+import * as W from "./lib/workflow.js";
+import { readOrdersCsv, csvTemplate } from "./lib/csv.js";
 import { chartCard, destroyIn, registerEntities } from "./charts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -15,7 +16,10 @@ const ICON = { good: "✓", warning: "!", critical: "✕", info: "i" };
 const ico = (level) => `<span class="ico ${level}" aria-hidden="true">${ICON[level]}</span>`;
 const km = (x) => `${(Math.round(x * 10) / 10).toLocaleString("th-TH", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`;
 const baht = (x) => Math.round(x).toLocaleString("th-TH");
+const num = (x) => (Math.round(x * 10) / 10).toLocaleString("th-TH");
 const mins = (m) => { const r = Math.round(m); return r >= 60 ? `${Math.floor(r / 60)} ชม. ${r % 60 ? `${r % 60} นาที` : ""}`.trim() : `${r} นาที`; };
+const hh = (m) => hhmm(Math.round(m));
+const timeVal = (m) => hh(m).padStart(5, "0");
 
 // ---------- เก็บข้อมูลใน localStorage ----------
 const KEY = "route-planner:v1";
@@ -23,17 +27,30 @@ let state = load();
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || "null");
-    if (s?.version === 1 && Array.isArray(s.orders)) return s;
+    if (s?.version === 1 && Array.isArray(s.orders)) return W.upgradeState(s);
   } catch { /* ข้อมูลเสีย ใช้ตัวอย่างใหม่ */ }
-  return sampleState();
+  return W.sampleState();
 }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* เต็มหรือปิดไว้ */ } };
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, level = "") {
   const t = $("#toast");
-  t.textContent = msg; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
+  t.textContent = msg; t.hidden = false; t.dataset.level = level;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4200);
+}
+/** ทำคำสั่งที่แก้ข้อมูล: สำเร็จ = บันทึกและวาดใหม่, ผิดพลาด = แจ้งเตือน */
+function act(fn, ok) {
+  try {
+    const r = fn();
+    save();
+    if (ok) toast(typeof ok === "function" ? ok(r) : ok);
+    render();
+    return r;
+  } catch (err) {
+    toast(err.message, "error");
+    return undefined;
+  }
 }
 
 // สีของรถผูกกับรหัสรถ (ไม่เปลี่ยนตามลำดับ แม้ปิดบางคัน)
@@ -44,55 +61,140 @@ const FIT = {
   ontime: { level: "good", text: () => "ตรงเวลา" },
   early: { level: "info", text: (s) => `ถึงก่อน รอ ${mins(s.wait)}` },
   late: { level: "critical", text: (s) => `สาย ${mins(s.late)}` },
-  unassigned: { level: "critical", text: (_s, r) => `จัดไม่ได้: ${r}` },
+  failed: { level: "critical", text: () => "ส่งไม่สำเร็จ" },
+  unassigned: { level: "warning", text: (_s, r) => `ยังไม่ได้จัด: ${r}` },
+  cancelled: { level: "info", text: (_s, _r, o) => `ยกเลิก${o.cancelReason ? `: ${o.cancelReason}` : ""}` },
   none: { level: "info", text: () => "ยังไม่ได้จัด" },
 };
-const fitHtml = (row) => `<span class="status">${ico(FIT[row.fit].level)}${esc(FIT[row.fit].text(row.stop, row.reason))}</span>`;
+const LIVE = { delivered: "ส่งแล้ว", failed: "ไม่สำเร็จ", at: "ถึงแล้ว", driving: "กำลังไป", upcoming: "" };
+const fitHtml = (row) => {
+  const live = row.live && row.live !== "upcoming" && row.fit !== "failed" ? `<small class="live ${row.live}">${LIVE[row.live]}</small>` : "";
+  return `<span class="status">${ico(FIT[row.fit].level)}${esc(FIT[row.fit].text(row.stop, row.reason, row.order))}</span>${live}`;
+};
 const itemsText = (o) => o.items.map((i) => `${i.name} ${i.qty} ${i.unit}`).join(", ");
+const etaDelta = (s) => (s && s.arrive - s.planned >= 3 ? `<small class="delta" title="ตามแผน ${hh(s.planned)}">+${Math.round(s.arrive - s.planned)}</small>` : "");
 
 // ---------- เส้นทางหน้า ----------
 const route = () => {
   const [page, arg] = location.hash.replace(/^#/, "").split("/");
   return { page: ["map", "timeline", "orders", "fleet"].includes(page) ? page : "map", arg: arg ? decodeURIComponent(arg) : null };
 };
+let view = null, rows = [], rowById = new Map();
+function compute() {
+  view = W.planView(state);
+  rows = W.orderRows(state, view);
+  rowById = new Map(rows.map((r) => [r.order.id, r]));
+}
 function render() {
+  compute();
   const { page, arg } = route();
   $("#sampleBadge").hidden = !state.sample;
-  $("#dayLabel").textContent = new Date(`${state.date}T00:00:00+07:00`).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", weekday: "long", day: "numeric", month: "short", year: "numeric" });
-  $("#staleBanner").hidden = !isStale(state);
-  const rows = orderRows(state);
-  const lateN = rows.filter((r) => r.fit === "late" || r.fit === "unassigned").length;
-  $("#tabLate").textContent = lateN ? String(lateN) : "";
+  $("#dayLabel").textContent = dayText();
+  const bad = rows.filter((r) => ["late", "unassigned", "failed"].includes(r.fit)).length;
+  $("#tabLate").textContent = bad ? String(bad) : "";
   $$(".tabs a").forEach((a) => (a.dataset.tab === page ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   $$(".view").forEach((v) => { v.hidden = v.id !== `view-${page}`; });
-  renderKpis(rows);
-  ({ map: renderMap, timeline: renderTimeline, orders: renderOrders, fleet: renderFleet })[page](rows, arg);
+  renderBanner();
+  renderSimBar(page);
+  renderKpis();
+  ({ map: renderMap, timeline: renderTimeline, orders: renderOrders, fleet: renderFleet })[page](arg);
 }
 window.addEventListener("hashchange", render);
+const dayText = () => new Date(`${state.date}T00:00:00+07:00`).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", weekday: "long", day: "numeric", month: "short", year: "numeric" });
+
+// ---------- แถบแจ้งเตือน ----------
+function renderBanner() {
+  $('.menu-list [data-action=optimize]').textContent = W.simOn(state) ? "จัดจุดที่เหลือใหม่" : "จัดเส้นทางใหม่";
+  const un = rows.filter((r) => r.fit === "unassigned").length;
+  const stale = W.isStale(state);
+  const b = $("#staleBanner");
+  b.hidden = !stale && !un;
+  if (b.hidden) return;
+  const sim = W.simOn(state);
+  const msg = stale
+    ? `ข้อมูลเปลี่ยนหลังจัดเส้นทาง${un ? ` และมี ${un} ออเดอร์ที่ยังไม่ได้ลงรถ` : ""} · เวลาที่เห็นคำนวณใหม่แล้ว แต่ยังไม่ได้จัดให้ดีที่สุด`
+    : `มี ${un} ออเดอร์ที่ยังไม่ได้ลงรถ`;
+  $("#bannerText").textContent = msg;
+  $("#bannerBtn").textContent = sim ? "จัดจุดที่เหลือใหม่" : "จัดเส้นทางใหม่";
+}
+
+// ---------- จำลองวันทำงาน ----------
+let playTimer = null;
+function renderSimBar(page) {
+  const bar = $("#simBar");
+  bar.hidden = !state.plan || !["map", "timeline"].includes(page);
+  if (bar.hidden) return;
+  if (!W.simOn(state)) {
+    stopPlay();
+    bar.innerHTML = `<div class="sim-off"><span><b>จำลองวันทำงาน</b> <span class="hint">เดินเวลาดูรถวิ่งตามแผน แจ้งรถติดหรือส่งไม่สำเร็จ แล้วดูเวลาถึงที่คำนวณใหม่</span></span>
+      <button type="button" class="btn" data-action="sim-start">เริ่มจำลอง</button></div>`;
+    return;
+  }
+  const sum = W.simSummary(state, rows);
+  const allBack = view.routes.every((r) => !r.stops.length || W.routeProgress(r, state.sim.now).phase === "back");
+  if (allBack) stopPlay();
+  const ev = state.sim.events;
+  const evText = (e) => e.kind === "delay"
+    ? `${hh(e.at)} ${vehicleOf(e.vehicle)?.name} ล่าช้า ${e.minutes} นาที${e.note ? ` (${e.note})` : ""}`
+    : `${hh(e.at)} ${e.order} ${rowById.get(e.order)?.customer.name ?? ""} ส่งไม่สำเร็จ: ${e.reason}`;
+  const risk = sum.atRisk.map((r) => `<a href="#map/${esc(r.order.id)}" class="chip critical">${esc(r.order.id)} ${esc(r.customer.name)} · ถึง ${hh(r.stop.arrive)} (รับถึง ${hh(r.order.close)})</a>`).join("");
+  bar.innerHTML = `<div class="sim-on">
+      <div class="clock"><span class="label">เวลาจำลอง</span><b>${hh(state.sim.now)}</b></div>
+      <div class="sim-btns">
+        <button type="button" class="btn" data-action="sim-play" ${allBack ? "disabled" : ""}>${playTimer ? "หยุดชั่วคราว" : "เล่น"}</button>
+        <button type="button" class="btn ghost" data-action="sim-step" data-min="5" ${allBack ? "disabled" : ""}>+5 นาที</button>
+        <button type="button" class="btn ghost" data-action="sim-step" data-min="15" ${allBack ? "disabled" : ""}>+15 นาที</button>
+        <button type="button" class="btn ghost" data-action="sim-step" data-min="60" ${allBack ? "disabled" : ""}>+1 ชม.</button>
+      </div>
+      <div class="sim-stats"><b>ส่งแล้ว ${sum.delivered}/${sum.total}</b>${sum.failed ? ` · <span class="bad-txt">ไม่สำเร็จ ${sum.failed}</span>` : ""}${sum.atRisk.length ? ` · <span class="bad-txt">เสี่ยงสาย ${sum.atRisk.length}</span>` : ""}${allBack ? " · รถกลับคลังครบแล้ว" : ""}</div>
+      <button type="button" class="btn ghost small" data-action="sim-reset">หยุดจำลอง</button>
+    </div>
+    ${risk ? `<div class="risk">${ico("critical")}<span>คาดว่าจะสาย:</span>${risk}<button type="button" class="btn small" data-action="optimize">จัดจุดที่เหลือใหม่</button></div>` : ""}
+    ${ev.length ? `<details class="events"><summary>เหตุการณ์ที่แจ้ง (${ev.length})</summary><ul>${ev.map((e) => `<li>${esc(evText(e))} <button type="button" class="link" data-action="sim-undo" data-id="${esc(e.id)}">ลบ</button></li>`).join("")}</ul></details>` : ""}`;
+}
+function stopPlay() {
+  if (playTimer) { clearInterval(playTimer); playTimer = null; }
+}
+function togglePlay() {
+  if (playTimer) { stopPlay(); render(); return; }
+  playTimer = setInterval(() => {
+    if (document.hidden || dragId) return;
+    try { W.advanceClock(state, 2); save(); render(); } catch { stopPlay(); }
+  }, 250);
+  render();
+}
 
 // ---------- KPI ----------
-function renderKpis(rows) {
-  const p = state.plan;
-  const sv = savings(p);
+function renderKpis() {
+  const p = view;
+  if (!p) { $("#kpis").innerHTML = ""; return; }
+  const base = W.simOn(state) ? W.planView(state, { events: false }) : p;
+  const sv = W.isStale(state) ? null : W.savings(base);
   const orders = state.orders.filter((o) => o.status === "planned");
   const kg = orders.reduce((s, o) => s + o.kg, 0);
-  // ใช้ตัวเลขจากแผนที่คำนวณไว้ เพื่อให้สอดคล้องกันแม้ข้อมูลรถจะถูกแก้หลังจัดเส้นทาง
-  const planLoad = p ? p.routes.reduce((s, r) => s + r.load, 0) : 0;
-  const cap = p ? p.routes.reduce((s, r) => s + (r.util > 0 ? r.load / r.util : vehicleOf(r.vehicle)?.capacityKg || 0), 0) : 0;
-  const late = rows.filter((r) => r.fit === "late").length, un = rows.filter((r) => r.fit === "unassigned").length;
-  const kpi = (label, value, unit, foot) => `<div class="card kpi" title="จัดตามลำดับ = ใส่ออเดอร์ตามลำดับเลขที่ลงรถคันแรกจนเต็มแล้วไปคันถัดไป (แบบที่ไม่มีระบบช่วย)"><span class="label">${label}</span><span class="value">${value}<small>${unit}</small></span><span class="foot">${foot}</span></div>`;
-  $("#kpis").innerHTML = !p ? "" : [
+  const load = p.routes.reduce((s, r) => s + r.load, 0);
+  const cap = p.routes.reduce((s, r) => s + (vehicleOf(r.vehicle)?.capacityKg ?? 0), 0);
+  const late = rows.filter((r) => r.fit === "late").length, un = rows.filter((r) => r.fit === "unassigned").length, fail = rows.filter((r) => r.fit === "failed").length;
+  const kpi = (label, value, unit, foot, title = "จัดตามลำดับ = ใส่ออเดอร์ตามลำดับเลขที่ลงรถคันแรกจนเต็มแล้วไปคันถัดไป (แบบที่ไม่มีระบบช่วย)") =>
+    `<div class="card kpi" title="${esc(title)}"><span class="label">${label}</span><span class="value">${value}<small>${unit}</small></span><span class="foot">${foot}</span></div>`;
+  const sum = W.simOn(state) ? W.simSummary(state, rows) : null;
+  $("#kpis").innerHTML = [
     kpi("ระยะทางรวม", km(p.totals.km), "กม.", sv && sv.km > 0 ? `<span class="good-txt">สั้นลง ${sv.kmPct}%</span> จากจัดตามลำดับ` : "ประมาณจากระยะเส้นตรง"),
     kpi("ต้นทุนวันนี้", baht(p.totals.cost), "บาท", sv && sv.cost > 0 ? `ประหยัด <b>${baht(sv.cost)}</b> บาท จากจัดตามลำดับ` : "ค่าน้ำมัน+สึกหรอ และค่าแรงคนขับ"),
-    kpi("ถึงตรงช่วงที่ลูกค้าสะดวก", p.totals.onTimePct ?? "–", "%", late || un ? `${ico("critical")}สาย ${late} จุด${un ? ` · จัดไม่ได้ ${un}` : ""}` : `${ico("good")}ไม่มีจุดสาย${sv?.baseLateStops ? ` (เดิมสาย ${sv.baseLateStops})` : ""}`),
-    kpi("รถที่ใช้", `${p.totals.vehiclesUsed}/${state.vehicles.length}`, "คัน", `บรรทุก ${cap ? Math.round((planLoad / cap) * 100) : 0}% ของความจุรวม`),
-    kpi("จุดส่งของ", orders.length, "จุด", `น้ำหนักรวม ${Math.round(kg).toLocaleString("th-TH")} กก.`),
+    kpi("ถึงตรงช่วงที่ลูกค้าสะดวก", p.totals.onTimePct ?? "–", "%", late || un || fail
+      ? `${ico("critical")}${[late && `สาย ${late}`, fail && `ไม่สำเร็จ ${fail}`, un && `ยังไม่ได้จัด ${un}`].filter(Boolean).join(" · ")}`
+      : `${ico("good")}ไม่มีจุดสาย${sv?.baseLateStops ? ` (เดิมสาย ${sv.baseLateStops})` : ""}`),
+    kpi("รถที่ใช้", `${p.totals.vehiclesUsed}/${state.vehicles.length}`, "คัน", `บรรทุก ${cap ? Math.round((load / cap) * 100) : 0}% ของความจุรวม`),
+    sum
+      ? kpi("ส่งแล้ว", `${sum.delivered}/${sum.total}`, "จุด", `เวลาจำลอง ${hh(sum.now)}${sum.failed ? ` · ไม่สำเร็จ ${sum.failed}` : ""}`, "นับจากเวลาจำลอง")
+      : kpi("จุดส่งของ", orders.length, "จุด", `น้ำหนักรวม ${Math.round(kg).toLocaleString("th-TH")} กก.`),
   ].join("");
 }
 
 // ---------- แผนที่ ----------
-let map = null, layers = null, focus = null;
-const markers = new Map();
+let map = null, lines = null, focus = null;
+const markers = new Map(); // id → { m, html, pop }
+const trucks = new Map();
 function ensureMap() {
   if (map) return;
   map = L.map("routeMap", { zoomControl: true, scrollWheelZoom: true });
@@ -100,137 +202,317 @@ function ensureMap() {
     maxZoom: 18,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
   }).addTo(map);
-  layers = L.layerGroup().addTo(map);
+  lines = L.layerGroup().addTo(map);
+  L.marker([state.depot.lat, state.depot.lng], { icon: L.divIcon({ className: "", html: '<span class="depot-pin">คลัง</span>', iconSize: [34, 34], iconAnchor: [17, 17] }), title: state.depot.name, zIndexOffset: 1000 })
+    .bindPopup(() => `<div class="pop"><h3>${esc(state.depot.name)}</h3><div class="muted">จุดออกและกลับของรถทุกคัน</div></div>`).addTo(map);
 }
-function popupHtml(row) {
+const movableLive = (row) => !row.live || ["upcoming", "driving"].includes(row.live);
+function popupHtml(id) {
+  const row = rowById.get(id);
+  if (!row) return "";
   const { order: o, customer: c, stop: s } = row;
   const v = s ? vehicleOf(s.vehicle) : null;
+  const sim = W.simOn(state);
+  const others = W.activeVehicles(state).filter((x) => x.id !== s?.vehicle);
+  const canMove = o.status === "planned" && movableLive(row);
+  const actions = [];
+  if (canMove && state.plan) {
+    actions.push(`<button type="button" class="btn small" data-act="suggest" data-id="${esc(o.id)}">${s ? "หาตำแหน่งที่ดีกว่า" : "ใส่รถที่แนะนำ"}</button>`);
+    if (others.length) actions.push(`<span class="move"><select aria-label="ย้ายไปรถ" data-move="${esc(o.id)}"><option value="">ย้ายไป…</option>${others.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select></span>`);
+  }
+  if (sim && ["at", "driving"].includes(row.live) && row.fit !== "failed") {
+    actions.push(`<span class="fail">ส่งไม่สำเร็จ: ${["ร้านปิด", "ไม่มีคนรับ", "ลูกค้าปฏิเสธ"].map((r) => `<button type="button" class="btn small danger" data-act="fail" data-id="${esc(o.id)}" data-reason="${esc(r)}">${r}</button>`).join("")}</span>`);
+  }
+  if (o.status === "planned" && movableLive(row)) actions.push(`<button type="button" class="btn small ghost" data-act="edit" data-id="${esc(o.id)}">แก้ไข</button><button type="button" class="btn small ghost" data-act="cancel" data-id="${esc(o.id)}">ยกเลิกออเดอร์</button>`);
   return `<div class="pop"><h3>${esc(c.name)}</h3><div class="muted">${esc(c.address)} · ${esc(c.district)}</div>
     <dl>
-      <dt>ออเดอร์</dt><dd>${esc(o.id)} · ${o.kg.toLocaleString("th-TH")} กก.</dd>
+      <dt>ออเดอร์</dt><dd>${esc(o.id)} · ${num(o.kg)} กก.${o.vehicle ? ` · <b>ระบุ${esc(vehicleOf(o.vehicle)?.name)}</b>` : ""}</dd>
       <dt>สินค้า</dt><dd>${esc(itemsText(o))}</dd>
-      <dt>รับของ</dt><dd>${esc(row.window.name)} ${hhmm(o.open)}–${hhmm(o.close)}</dd>
-      ${s ? `<dt>รถ</dt><dd>${esc(v?.name)} · จุดที่ ${s.seq}</dd><dt>ถึงประมาณ</dt><dd>${hhmm(s.arrive)} น.${s.wait > 0.5 ? ` (รอเปิดรับ ${mins(s.wait)})` : ""}</dd>` : ""}
+      <dt>รับของ</dt><dd>${esc(row.window.name)} ${hh(o.open)}–${hh(o.close)}</dd>
+      ${s ? `<dt>รถ</dt><dd>${esc(v?.name)} · จุดที่ ${s.seq}</dd><dt>${row.live === "delivered" || row.live === "failed" ? "ถึงเมื่อ" : "ถึงประมาณ"}</dt><dd>${hh(s.arrive)} น.${etaDelta(s)}${s.wait > 0.5 ? ` (รอเปิดรับ ${mins(s.wait)})` : ""}</dd>` : ""}
       <dt>สถานะ</dt><dd>${fitHtml(row)}</dd>
       ${o.note ? `<dt>หมายเหตุ</dt><dd>${esc(o.note)}</dd>` : ""}
-    </dl></div>`;
+    </dl>
+    ${actions.length ? `<div class="pop-actions">${actions.join("")}</div>` : ""}</div>`;
 }
-function drawMap(rows) {
+function pinHtml(row) {
+  const s = row.stop;
+  const st = row.live;
+  const cls = ["pin", !s ? "none" : "", row.fit === "late" ? "late" : "", row.fit === "failed" ? "failed" : "", st === "delivered" ? "done" : "", st === "at" ? "here" : "", focus && (!s || s.vehicle !== focus) ? "dim" : ""].filter(Boolean).join(" ");
+  const label = !s ? "!" : row.fit === "failed" ? "✕" : st === "delivered" ? "✓" : s.seq;
+  return `<span class="${cls}" style="--c:${s ? vColor(s.vehicle) : ""}">${label}</span>`;
+}
+const pt = (id) => { const c = rowById.get(id).customer; return [c.lat, c.lng]; };
+const lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+function truckAt(r, pr, k) {
+  const depot = [state.depot.lat + (k - 1.5) * 0.0012, state.depot.lng + 0.004];
+  if (pr.phase === "depot" || pr.phase === "back") return depot;
+  if (pr.phase === "at") return pt(r.stops[pr.index]);
+  if (pr.phase === "driving") return lerp(pr.index ? pt(r.stops[pr.index - 1]) : [state.depot.lat, state.depot.lng], pt(r.stops[pr.index]), pr.frac);
+  return lerp(pt(r.stops.at(-1)), [state.depot.lat, state.depot.lng], pr.frac);
+}
+function drawMap() {
   ensureMap();
-  layers.clearLayers(); markers.clear();
+  lines.clearLayers();
   const depot = [state.depot.lat, state.depot.lng];
   const bounds = L.latLngBounds([depot]);
-  const byOrder = new Map(rows.map((r) => [r.order.id, r]));
-  for (const r of state.plan?.routes ?? []) {
+  for (const r of view?.routes ?? []) {
     if (!r.stops.length) continue;
     const color = vColor(r.vehicle);
     const dim = focus && focus !== r.vehicle;
-    const pts = r.stops.map((id) => { const c = byOrder.get(id).customer; return [c.lat, c.lng]; });
-    L.polyline([depot, ...pts], { color, weight: 3, opacity: dim ? 0.12 : 0.85 }).addTo(layers);
-    L.polyline([pts.at(-1), depot], { color, weight: 2, opacity: dim ? 0.1 : 0.6, dashArray: "6 6" }).addTo(layers);
+    const pts = r.stops.map(pt);
+    L.polyline([depot, ...pts], { color, weight: 3, opacity: dim ? 0.12 : 0.85, interactive: false }).addTo(lines);
+    L.polyline([pts.at(-1), depot], { color, weight: 2, opacity: dim ? 0.1 : 0.6, dashArray: "6 6", interactive: false }).addTo(lines);
   }
+  const seen = new Set();
   for (const row of rows) {
     if (row.order.status !== "planned") continue;
-    const c = row.customer, s = row.stop;
-    const dim = focus && (!s || s.vehicle !== focus);
-    const cls = ["pin", !s ? "none" : "", row.fit === "late" ? "late" : "", dim ? "dim" : ""].filter(Boolean).join(" ");
-    const icon = L.divIcon({ className: "", html: `<span class="${cls}" style="--c:${s ? vColor(s.vehicle) : ""}">${s ? s.seq : "!"}</span>`, iconSize: [24, 24], iconAnchor: [12, 12], popupAnchor: [0, -12] });
-    const m = L.marker([c.lat, c.lng], { icon, title: `${c.name} (${row.order.id})`, zIndexOffset: dim ? -500 : row.fit === "late" ? 500 : 0 }).bindPopup(() => popupHtml(row));
-    m.addTo(layers);
-    markers.set(row.order.id, m);
+    const id = row.order.id, c = row.customer;
+    seen.add(id);
+    const html = pinHtml(row);
+    const z = focus && (!row.stop || row.stop.vehicle !== focus) ? -500 : ["late", "failed", "unassigned"].includes(row.fit) ? 500 : 0;
+    let e = markers.get(id);
+    if (!e) {
+      const m = L.marker([c.lat, c.lng], { title: `${c.name} (${id})` }).bindPopup(() => popupHtml(id), { maxWidth: 340 }).addTo(map);
+      e = { m, html: null, pop: null };
+      markers.set(id, e);
+    }
+    e.m.setLatLng([c.lat, c.lng]);
+    e.m.setZIndexOffset(z);
+    if (e.html !== html) { e.m.setIcon(L.divIcon({ className: "", html, iconSize: [24, 24], iconAnchor: [12, 12], popupAnchor: [0, -12] })); e.html = html; }
+    if (e.m.isPopupOpen()) {
+      const p = popupHtml(id);
+      if (p !== e.pop) { e.m.getPopup().update(); e.pop = p; }
+    } else e.pop = null;
     bounds.extend([c.lat, c.lng]);
   }
-  L.marker(depot, { icon: L.divIcon({ className: "", html: '<span class="depot-pin">คลัง</span>', iconSize: [34, 34], iconAnchor: [17, 17] }), title: state.depot.name, zIndexOffset: 1000 })
-    .bindPopup(`<div class="pop"><h3>${esc(state.depot.name)}</h3><div class="muted">จุดออกและกลับของรถทุกคัน</div></div>`).addTo(layers);
+  for (const [id, e] of markers) if (!seen.has(id)) { e.m.remove(); markers.delete(id); }
+
+  // รถระหว่างจำลอง
+  const sim = W.simOn(state);
+  const live = new Set();
+  (sim ? view.routes : []).forEach((r) => {
+    if (!r.stops.length) return;
+    const k = state.vehicles.findIndex((v) => v.id === r.vehicle);
+    const pr = W.routeProgress(r, state.sim.now);
+    const pos = truckAt(r, pr, k);
+    const v = vehicleOf(r.vehicle);
+    const html = `<span class="truck${focus && focus !== r.vehicle ? " dim" : ""}" style="--c:${vColor(r.vehicle)}">${esc(v.name.replace(/\s+/g, ""))}</span>`;
+    live.add(r.vehicle);
+    let t = trucks.get(r.vehicle);
+    if (!t) {
+      t = { m: L.marker(pos, { zIndexOffset: 2000, keyboard: false, title: v.name }).addTo(map), html: null };
+      trucks.set(r.vehicle, t);
+    }
+    t.m.setLatLng(pos);
+    if (t.html !== html) { t.m.setIcon(L.divIcon({ className: "", html, iconSize: [40, 22], iconAnchor: [20, 11] })); t.html = html; }
+  });
+  for (const [id, t] of trucks) if (!live.has(id)) { t.m.remove(); trucks.delete(id); }
   return bounds;
 }
 let fitted = false;
-function renderMap(rows, arg) {
-  const bounds = drawMap(rows);
+function renderMap(arg) {
+  const bounds = drawMap();
   map.invalidateSize();
   if (!fitted) { map.fitBounds(bounds, { padding: [24, 24] }); fitted = true; }
-  renderRouteList(rows);
-  if (arg && markers.has(arg)) {
-    const m = markers.get(arg);
+  if (!dragId) renderRouteList();
+  if (arg && markers.has(arg) && arg !== openedArg) {
+    openedArg = arg;
+    const m = markers.get(arg).m;
     map.setView(m.getLatLng(), Math.max(map.getZoom(), 14));
     m.openPopup();
   }
 }
-function renderRouteList(rows) {
-  const p = state.plan;
+let openedArg = null;
+window.addEventListener("hashchange", () => { openedArg = null; });
+
+const PHASE = {
+  idle: () => "ไม่มีงาน",
+  depot: (r) => `ยังไม่ออก (ออก ${hh(r.departAt)})`,
+  driving: (r, p) => `กำลังไปจุดที่ ${p.index + 1}`,
+  at: (r, p) => `อยู่ที่จุดที่ ${p.index + 1}`,
+  returning: () => "ส่งครบ กำลังกลับคลัง",
+  back: (r) => `กลับถึงคลัง ${hh(r.returnAt)}`,
+};
+function renderRouteList() {
   $("#showAll").hidden = !focus;
-  if (!p) { $("#routeList").innerHTML = '<p class="hint">ยังไม่ได้จัดเส้นทาง</p>'; return; }
-  const byOrder = new Map(rows.map((r) => [r.order.id, r]));
-  const un = p.unassigned.length ? `<div class="unassigned">${ico("critical")} <b>จัดไม่ได้ ${p.unassigned.length} ออเดอร์</b><br>${p.unassigned.map((u) => `${esc(u.stop)} ${esc(byOrder.get(u.stop)?.customer.name)}: ${esc(u.reason)}`).join("<br>")}</div>` : "";
-  $("#routeList").innerHTML = un + p.routes.map((r) => {
+  if (!view) { $("#routeList").innerHTML = '<p class="hint">ยังไม่ได้จัดเส้นทาง</p>'; return; }
+  const sim = W.simOn(state);
+  const base = sim ? new Map(W.planView(state, { events: false }).routes.map((r) => [r.vehicle, r])) : null;
+  const un = view.unassigned;
+  const pool = `<div class="pool${un.length ? "" : " empty"}" data-pool="1">
+      <div class="pool-head">${un.length ? `${ico("warning")} <b>ยังไม่ได้ลงรถ ${un.length} ออเดอร์</b>` : '<span class="hint">ลากจุดมาวางที่นี่เพื่อเอาออกจากรถ</span>'}</div>
+      ${un.length ? `<ol data-pool="1">${un.map((u) => { const row = rowById.get(u.stop); return `<li draggable="true" data-stop="${esc(u.stop)}"><span class="grip" aria-hidden="true">⋮⋮</span><button type="button" class="stop-btn" data-stop="${esc(u.stop)}"><span class="shop">${esc(row.customer.name)}<small>${esc(u.stop)} · ${num(row.order.kg)} กก. · ${esc(u.reason)}</small></span></button><button type="button" class="btn small" data-act="suggest" data-id="${esc(u.stop)}">ใส่รถที่แนะนำ</button></li>`; }).join("")}</ol>` : ""}
+    </div>`;
+  const cards = view.routes.map((r) => {
     const v = vehicleOf(r.vehicle);
     const on = focus === r.vehicle, dim = focus && !on;
     const util = Math.round(r.util * 100);
+    const locked = !!view.locked[r.vehicle];
+    const pr = sim ? W.routeProgress(r, state.sim.now) : null;
+    const late = sim ? Math.round(r.returnAt - (base.get(r.vehicle)?.returnAt ?? r.returnAt)) : 0;
     const list = r.schedule.map((s, i) => {
-      const row = byOrder.get(s.stop);
-      const mark = row.fit === "late" ? ico("critical") : row.fit === "early" ? "" : "";
-      return `<li><button type="button" data-stop="${esc(s.stop)}"><span class="seq">${i + 1}</span><span class="shop">${esc(row.customer.name)}<small>${esc(row.customer.district)}</small></span><span class="eta">${mark}${hhmm(s.arrive)}</span></button></li>`;
+      const row = rowById.get(s.stop);
+      const st = pr ? pr.statuses[i] : null;
+      const canDrag = !st || st === "upcoming" || st === "driving";
+      const mark = row.fit === "failed" ? ico("critical") : st === "delivered" ? ico("good") : row.fit === "late" ? ico("critical") : "";
+      return `<li${canDrag ? ' draggable="true"' : ""} data-stop="${esc(s.stop)}" class="${st ?? ""}">${canDrag ? '<span class="grip" aria-hidden="true">⋮⋮</span>' : '<span class="grip"></span>'}<button type="button" class="stop-btn" data-stop="${esc(s.stop)}"><span class="seq">${i + 1}</span><span class="shop">${esc(row.customer.name)}<small>${esc(row.customer.district)}${row.order.vehicle ? " · ระบุรถ" : ""}${st === "at" ? " · ถึงแล้ว" : st === "driving" ? " · กำลังไป" : ""}</small></span><span class="eta">${mark}${hh(s.arrive)}${etaDelta(row.stop)}</span></button></li>`;
     }).join("");
+    const over = r.over > 0 ? `<div class="meta bad-txt">${ico("critical")} เกินน้ำหนัก ${num(r.over)} กก.</div>` : "";
     return `<div class="route${on ? " on" : ""}${dim ? " dim" : ""}" style="--c:var(${vColorVar(r.vehicle)})">
       <button type="button" class="route-head" data-vehicle="${esc(r.vehicle)}" aria-pressed="${on}">
         <span><span class="name">${esc(v.name)} <small>${esc(v.type)} · ${esc(v.driver)}</small></span>
-          <div class="meta">${r.stops.length ? `ออก ${hhmm(r.departAt)} · กลับ ${hhmm(r.returnAt)} · ${r.stops.length} จุด` : "ไม่มีงาน"}${r.lateStops ? ` · <b style="color:var(--critical)">สาย ${r.lateStops}</b>` : ""}</div>
+          <div class="meta">${pr ? `<b>${PHASE[pr.phase](r, pr)}</b> · ส่งแล้ว ${pr.done}/${r.stops.length}${late >= 3 ? ` · <span class="bad-txt">ช้ากว่าแผน ${mins(late)}</span>` : ""}` : r.stops.length ? `ออก ${hh(r.departAt)} · กลับ ${hh(r.returnAt)} · ${r.stops.length} จุด` : "ไม่มีงาน"}${r.lateStops ? ` · <b class="bad-txt">สาย ${r.lateStops}</b>` : ""}</div>
           <div class="meter" title="บรรทุก ${util}%"><span style="width:${Math.min(100, util)}%"></span></div>
-          <div class="meta">บรรทุก ${Math.round(r.load).toLocaleString("th-TH")}/${v.capacityKg.toLocaleString("th-TH")} กก. (${util}%)</div></span>
+          <div class="meta">บรรทุก ${Math.round(r.load).toLocaleString("th-TH")}/${v.capacityKg.toLocaleString("th-TH")} กก. (${util}%)</div>${over}</span>
         <span class="right"><b>${km(r.km)}</b> กม.<br><span class="meta">${baht(r.cost)} บาท</span></span>
       </button>
-      ${r.stops.length ? `<ol>${list}</ol>` : '<div class="empty-route">ไม่มีงานในแผนนี้</div>'}
+      <div class="route-actions">
+        <button type="button" class="chip-btn${locked ? " on" : ""}" data-act="lock" data-vehicle="${esc(r.vehicle)}" aria-pressed="${locked}" title="ล็อกแล้ว: จัดเส้นทางใหม่จะคงลำดับของคันนี้ไว้">${locked ? "ล็อกลำดับอยู่" : "ล็อกลำดับ"}</button>
+        ${r.stops.length ? `<button type="button" class="chip-btn" data-action="print" data-vehicle="${esc(r.vehicle)}">พิมพ์ใบงาน</button>` : ""}
+        ${pr && r.stops.length && pr.phase !== "back" ? `<span class="delay">แจ้งล่าช้า ${[15, 30, 60].map((m) => `<button type="button" class="chip-btn" data-act="delay" data-vehicle="${esc(r.vehicle)}" data-min="${m}">+${m}</button>`).join("")}</span>` : ""}
+      </div>
+      <ol data-route="${esc(r.vehicle)}" class="${r.stops.length ? "" : "empty"}">${list}</ol>
     </div>`;
-  }).join("") + (activeVehicles(state).length < state.vehicles.length ? `<p class="hint">ปิดใช้งาน: ${state.vehicles.filter((v) => !v.active).map((v) => esc(v.name)).join(", ")}</p>` : "");
+  }).join("");
+  const off = state.vehicles.filter((v) => !v.active);
+  $("#routeList").innerHTML = pool + cards + (off.length ? `<p class="hint">ปิดใช้งาน: ${off.map((v) => esc(v.name)).join(", ")}</p>` : "") +
+    '<p class="hint drag-hint">ลากจุดเพื่อสลับลำดับหรือย้ายรถ (บนมือถือใช้เมนู "ย้ายไป" ในหมุดบนแผนที่) · คันที่แก้เองจะถูกล็อกลำดับ</p>';
+}
+function openStop(id) {
+  const e = markers.get(id);
+  if (e) { map.setView(e.m.getLatLng(), Math.max(map.getZoom(), 14)); e.m.openPopup(); }
 }
 $("#routeList").addEventListener("click", (e) => {
-  const stop = e.target.closest("[data-stop]");
-  if (stop) {
-    const m = markers.get(stop.dataset.stop);
-    if (m) { map.setView(m.getLatLng(), Math.max(map.getZoom(), 14)); m.openPopup(); }
-    return;
-  }
-  const head = e.target.closest("[data-vehicle]");
+  const stop = e.target.closest(".stop-btn");
+  if (stop) { openStop(stop.dataset.stop); return; }
+  const head = e.target.closest(".route-head");
   if (!head) return;
   focus = focus === head.dataset.vehicle ? null : head.dataset.vehicle;
   render();
-  const pts = (state.plan.routes.find((r) => r.vehicle === focus)?.stops ?? []).map((id) => markers.get(id)?.getLatLng()).filter(Boolean);
+  const pts = (view.routes.find((r) => r.vehicle === focus)?.stops ?? []).map((id) => markers.get(id)?.m.getLatLng()).filter(Boolean);
   if (focus && pts.length) map.fitBounds(L.latLngBounds([[state.depot.lat, state.depot.lng], ...pts]), { padding: [30, 30] });
 });
 $("#showAll").addEventListener("click", () => { focus = null; render(); });
 
+// ลากจุดสลับลำดับ/ย้ายรถ
+let dragId = null;
+const listEl = $("#routeList");
+listEl.addEventListener("dragstart", (e) => {
+  const li = e.target.closest("li[draggable]");
+  if (!li) return;
+  dragId = li.dataset.stop;
+  listEl.classList.add("is-dragging");
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", dragId);
+  requestAnimationFrame(() => li.classList.add("dragging"));
+});
+const clearDrop = () => { $$(".drop-before, .drop-end", listEl).forEach((x) => x.classList.remove("drop-before", "drop-end")); if (!dragId) listEl.classList.remove("is-dragging"); };
+function dropTarget(e) {
+  const ol = e.target.closest("ol[data-route]");
+  const pool = e.target.closest("[data-pool]");
+  if (ol) {
+    const items = [...ol.children].filter((li) => li.dataset.stop !== dragId);
+    let index = items.findIndex((li) => { const b = li.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    if (index < 0) index = items.length;
+    return { vehicle: ol.dataset.route, index, ol, before: items[index] ?? null };
+  }
+  if (pool) return { pool: true, el: pool.closest(".pool") };
+  return null;
+}
+listEl.addEventListener("dragover", (e) => {
+  if (!dragId) return;
+  const t = dropTarget(e);
+  if (!t) return;
+  e.preventDefault();
+  clearDrop();
+  if (t.pool) t.el.classList.add("drop-end");
+  else if (t.before) t.before.classList.add("drop-before");
+  else t.ol.classList.add("drop-end");
+});
+listEl.addEventListener("drop", (e) => {
+  if (!dragId) return;
+  const t = dropTarget(e);
+  e.preventDefault();
+  const id = dragId;
+  dragId = null;
+  clearDrop();
+  if (!t) { render(); return; }
+  if (t.pool) act(() => W.unassignStop(state, id), (from) => (from ? `เอา ${id} ออกจาก${vehicleOf(from).name} แล้ว (ล็อกลำดับคันนั้นไว้)` : "ไม่มีการเปลี่ยนแปลง"));
+  else act(() => W.moveStop(state, id, t.vehicle, t.index), (r) => `ย้าย ${id} ไป${vehicleOf(r.to).name} ลำดับที่ ${r.index + 1} แล้ว · ล็อกลำดับ${[...new Set([r.from, r.to].filter(Boolean))].map((x) => vehicleOf(x).name).join(" และ ")} ไว้`);
+});
+listEl.addEventListener("dragend", () => { if (dragId) { dragId = null; clearDrop(); render(); } });
+
+// ปุ่มในหมุดแผนที่และรายการเส้นทาง
+function placeText(sug) {
+  return `${vehicleOf(sug.vehicle).name} ลำดับที่ ${sug.index + 1} ถึง ${hh(sug.arrive)}${sug.late > 0.5 ? ` (สาย ${mins(sug.late)})` : ""} · ระยะเพิ่ม ${km(sug.addKm)} กม.${sug.otherLate ? ` · จุดอื่นใน${vehicleOf(sug.vehicle).name} จะสาย ${sug.otherLate} จุด (ลอง "จัดจุดที่เหลือใหม่")` : ""}`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  const id = b.dataset.id, a = b.dataset.act;
+  if (a === "suggest") {
+    let sug;
+    try { sug = W.suggestPlacement(state, id); } catch (err) { toast(err.message, "error"); return; }
+    if (!sug) { toast("ไม่มีรถที่รับออเดอร์นี้เพิ่มได้ (น้ำหนักเต็ม รถที่ระบุ หรือรถกลับคลังแล้ว)", "error"); return; }
+    if (sug.same) { toast(`ตำแหน่งตอนนี้ดีที่สุดแล้ว (${placeText(sug)})`); return; }
+    act(() => W.moveStop(state, id, sug.vehicle, sug.index), () => `ย้าย ${id} ไป${placeText(sug)}`);
+  }
+  if (a === "lock") act(() => W.toggleLock(state, b.dataset.vehicle), (on) => (on ? `ล็อกลำดับ${vehicleOf(b.dataset.vehicle).name} แล้ว จัดเส้นทางใหม่จะไม่เปลี่ยนคันนี้` : `ปลดล็อก${vehicleOf(b.dataset.vehicle).name} แล้ว`));
+  if (a === "delay") act(() => W.reportDelay(state, b.dataset.vehicle, Number(b.dataset.min), "รถติด"), (ev) => `บันทึก${vehicleOf(ev.vehicle).name} ล่าช้า ${ev.minutes} นาที เวลาถึงจุดที่เหลือคำนวณใหม่แล้ว`);
+  if (a === "fail") act(() => W.reportFailed(state, id, b.dataset.reason), () => `บันทึก ${id} ส่งไม่สำเร็จ (${b.dataset.reason}) รถใช้เวลาที่จุดนี้ ${FAIL_MIN} นาทีแล้วไปต่อ`);
+  if (a === "edit") openOrderForm(id);
+  if (a === "cancel") askCancel(id);
+  if (a === "restore") act(() => { W.restoreOrder(state, id); return W.autoPlace(state, id); }, (sug) => (sug ? `คืน ${id} และใส่${placeText(sug)}` : `คืน ${id} แล้ว ยังไม่ได้ลงรถ`));
+});
+document.addEventListener("change", (e) => {
+  const sel = e.target.closest("select[data-move]");
+  if (!sel || !sel.value) return;
+  const id = sel.dataset.move, vehicle = sel.value;
+  let sug;
+  try { sug = W.suggestPlacement(state, id, { only: [vehicle] }); } catch (err) { toast(err.message, "error"); return; }
+  if (!sug) { toast(`${vehicleOf(vehicle).name} รับออเดอร์นี้ไม่ได้ (น้ำหนักเต็ม รถที่ระบุ หรือกลับคลังแล้ว)`, "error"); sel.value = ""; return; }
+  act(() => W.moveStop(state, id, vehicle, sug.index), () => `ย้าย ${id} ไป${placeText(sug)} (ล็อกลำดับไว้)`);
+});
+
 // ---------- ไทม์ไลน์ ----------
-function renderTimeline(rows) {
-  const p = state.plan;
+function renderTimeline() {
+  const p = view;
   const el = $("#gantt");
   destroyIn($("#fleetCharts"));
   if (!p) { el.innerHTML = '<p class="hint">ยังไม่ได้จัดเส้นทาง</p>'; $("#fleetCharts").innerHTML = ""; return; }
-  const byOrder = new Map(rows.map((r) => [r.order.id, r]));
-  const from = Math.min(7 * 60, ...state.vehicles.map((v) => v.start)), to = Math.max(18 * 60, ...p.routes.map((r) => r.returnAt ?? 0)) ;
+  const sim = W.simOn(state);
+  const from = Math.min(7 * 60, ...state.vehicles.map((v) => v.start)), to = Math.max(18 * 60, ...p.routes.map((r) => r.returnAt ?? 0));
   const t0 = Math.floor(from / 60) * 60, t1 = Math.ceil(to / 60) * 60, span = t1 - t0;
   const x = (t) => `${((t - t0) / span) * 100}%`;
   const w = (a, b) => `${Math.max(0, ((b - a) / span) * 100)}%`;
   const hours = [];
   for (let t = t0; t <= t1; t += 60) hours.push(t);
-  const axis = `<div></div><div class="axis">${hours.map((t) => `<span style="left:${x(t)}">${hhmm(t)}</span>`).join("")}</div>`;
+  const axis = `<div></div><div class="axis">${hours.map((t) => `<span style="left:${x(t)}">${hh(t)}</span>`).join("")}</div>`;
+  const now = sim ? `<div class="now" style="left:${x(state.sim.now)}" data-label="${hh(state.sim.now)}"></div>` : "";
   const lanes = p.routes.map((r) => {
     const v = vehicleOf(r.vehicle);
     let segs = "";
     let t = r.departAt;
+    const past = (end) => (sim && end <= state.sim.now ? " past" : "");
     r.schedule.forEach((s, i) => {
-      const row = byOrder.get(s.stop);
-      segs += `<div class="seg drive" style="left:${x(t)};width:${w(t, s.arrive)}" title="${esc(`ขับไป ${row.customer.name} ${km(s.km)} กม. ${mins(s.drive)}`)}"></div>`;
-      if (s.wait > 0.5) segs += `<div class="seg wait" style="left:${x(s.arrive)};width:${w(s.arrive, s.start)}" title="${esc(`รอร้านเปิดรับ ${mins(s.wait)} (รับได้ตั้งแต่ ${hhmm(row.order.open)})`)}"></div>`;
-      segs += `<div class="seg stop${s.late > 0.5 ? " late" : ""}" style="left:${x(s.start)};width:${w(s.start, s.depart)}" title="${esc(`${i + 1}. ${row.customer.name} ${hhmm(s.start)}–${hhmm(s.depart)} · รับของ ${hhmm(row.order.open)}–${hhmm(row.order.close)}${s.late > 0.5 ? ` · สาย ${mins(s.late)}` : ""}`)}">${i + 1}</div>`;
+      const row = rowById.get(s.stop);
+      const plain = s.arrive - s.delay;
+      segs += `<div class="seg drive${past(plain)}" style="left:${x(t)};width:${w(t, plain)}" title="${esc(`ขับไป ${row.customer.name} ${km(s.km)} กม. ${mins(s.drive - s.delay)}`)}"></div>`;
+      if (s.delay > 0.5) segs += `<div class="seg delay${past(s.arrive)}" style="left:${x(plain)};width:${w(plain, s.arrive)}" title="${esc(`ล่าช้า ${mins(s.delay)}`)}"></div>`;
+      if (s.wait > 0.5) segs += `<div class="seg wait${past(s.start)}" style="left:${x(s.arrive)};width:${w(s.arrive, s.start)}" title="${esc(`รอร้านเปิดรับ ${mins(s.wait)} (รับได้ตั้งแต่ ${hh(row.order.open)})`)}"></div>`;
+      const done = s.depart - s.stay;
+      if (s.stay > 0.5) segs += `<div class="seg delay${past(s.depart)}" style="left:${x(done)};width:${w(done, s.depart)}" title="${esc(`ล่าช้าที่จุดนี้ ${mins(s.stay)}`)}"></div>`;
+      segs += `<div class="seg stop${s.late > 0.5 ? " late" : ""}${s.failed ? " failed" : ""}${past(done)}" style="left:${x(s.start)};width:${w(s.start, done)}" title="${esc(`${i + 1}. ${row.customer.name} ${hh(s.start)}–${hh(s.depart)} · รับของ ${hh(row.order.open)}–${hh(row.order.close)}${s.late > 0.5 ? ` · สาย ${mins(s.late)}` : ""}${s.failed ? " · ส่งไม่สำเร็จ" : ""}`)}">${s.failed ? "✕" : i + 1}</div>`;
       t = s.depart;
     });
-    if (r.stops.length) segs += `<div class="seg drive" style="left:${x(t)};width:${w(t, r.returnAt)}" title="${esc(`กลับคลัง ${km(r.backKm)} กม. ถึง ${hhmm(r.returnAt)}`)}"></div>`;
-    segs += `<div class="shift" style="left:${x(v.end)}" data-label="เลิกงาน ${hhmm(v.end)}"></div>`;
-    return `<div class="label" style="--c:var(${vColorVar(r.vehicle)})"><b>${esc(v.name)}</b><span>${r.stops.length ? `${hhmm(r.departAt)}–${hhmm(r.returnAt)} · ${r.stops.length} จุด` : "ไม่มีงาน"}</span></div>
+    if (r.stops.length) segs += `<div class="seg drive${past(r.returnAt)}" style="left:${x(t)};width:${w(t, r.returnAt)}" title="${esc(`กลับคลัง ${km(r.backKm)} กม. ถึง ${hh(r.returnAt)}`)}"></div>`;
+    segs += `<div class="shift" style="left:${x(v.end)}" data-label="เลิกงาน ${hh(v.end)}"></div>`;
+    return `<div class="label" style="--c:var(${vColorVar(r.vehicle)})"><b>${esc(v.name)}${view.locked[r.vehicle] ? ' <small class="lock-tag">ล็อก</small>' : ""}</b><span>${r.stops.length ? `${hh(r.departAt)}–${hh(r.returnAt)} · ${r.stops.length} จุด` : "ไม่มีงาน"}</span></div>
       <div class="lane" style="--c:var(${vColorVar(r.vehicle)});--hour:${(60 / span) * 100}%">${segs}</div>`;
   }).join("");
-  el.innerHTML = `<div class="gantt-wrap"><div class="gantt">${axis}${lanes}</div></div>
-    <div class="legend"><span><i class="l-drive"></i>ขับรถ</span><span><i class="l-wait"></i>รอร้านเปิดรับ</span><span><i class="l-stop"></i>ลงของ (เลขลำดับจุด)</span><span><i class="l-late"></i>ถึงหลังเวลาที่ลูกค้าสะดวก</span></div>`;
+  el.innerHTML = `<div class="gantt-wrap"><div class="gantt">${axis}${lanes}<div class="now-layer">${now}</div></div></div>
+    <div class="legend"><span><i class="l-drive"></i>ขับรถ</span><span><i class="l-wait"></i>รอร้านเปิดรับ</span><span><i class="l-stop"></i>ลงของ (เลขลำดับจุด)</span><span><i class="l-late"></i>ถึงหลังเวลาที่ลูกค้าสะดวก</span>${sim ? '<span><i class="l-delay"></i>ล่าช้า (แจ้งระหว่างวัน)</span><span><i class="l-now"></i>เวลาจำลอง</span>' : ""}</div>`;
 
   const used = p.routes.filter((r) => r.stops.length);
   const names = used.map((r) => vehicleOf(r.vehicle).name);
@@ -249,29 +531,205 @@ function initOrderFilters() {
   const bind = (id, k) => $(id).addEventListener("input", (e) => { filters[k] = e.target.value; render(); });
   bind("#fVehicle", "vehicle"); bind("#fFit", "fit"); bind("#fText", "text");
 }
-function renderOrders(rows) {
+function renderOrders() {
   const q = filters.text.trim().toLowerCase();
-  const list = rows.filter((r) => (!filters.vehicle || r.stop?.vehicle === filters.vehicle) && (!filters.fit || r.fit === filters.fit) &&
+  const list = rows.filter((r) => (!filters.vehicle || r.stop?.vehicle === filters.vehicle) &&
+    (filters.fit ? r.fit === filters.fit : r.fit !== "cancelled") &&
     (!q || `${r.order.id} ${r.customer.name} ${r.customer.district} ${itemsText(r.order)}`.toLowerCase().includes(q)))
-    .sort((a, b) => (a.stop && b.stop ? a.stop.vehicle.localeCompare(b.stop.vehicle) || a.stop.seq - b.stop.seq : a.stop ? -1 : b.stop ? 1 : a.order.id.localeCompare(b.order.id)));
+    .sort((a, b) => (a.stop && b.stop ? a.stop.vehicle.localeCompare(b.stop.vehicle) || a.stop.seq - b.stop.seq : a.stop ? 1 : b.stop ? -1 : a.order.id.localeCompare(b.order.id)));
+  const cancelled = rows.filter((r) => r.fit === "cancelled").length;
+  $("#orderCount").textContent = `${rows.length - cancelled} ออเดอร์${cancelled ? ` · ยกเลิก ${cancelled}` : ""}`;
   $("#orderBody").innerHTML = list.map((r) => {
     const v = r.stop ? vehicleOf(r.stop.vehicle) : null;
-    return `<tr data-order="${esc(r.order.id)}">
-      <td class="id">${esc(r.order.id)}</td>
+    const o = r.order;
+    const editable = o.status === "planned" && movableLive(r);
+    const btns = o.status === "cancelled"
+      ? `<button type="button" class="btn small ghost" data-act="restore" data-id="${esc(o.id)}">คืนสถานะ</button>`
+      : editable ? `<button type="button" class="btn small ghost" data-act="edit" data-id="${esc(o.id)}">แก้ไข</button><button type="button" class="btn small ghost" data-act="cancel" data-id="${esc(o.id)}">ยกเลิก</button>` : "";
+    return `<tr data-order="${esc(o.id)}" class="${o.status === "cancelled" ? "off" : ""}">
+      <td class="id">${esc(o.id)}${o.source && o.source !== "sample" ? `<small>${o.source === "csv" ? "จาก CSV" : "เพิ่มเอง"}</small>` : ""}</td>
       <td class="left shop">${esc(r.customer.name)}<small>${esc(r.customer.district)}</small></td>
-      <td class="left items hide-m" title="${esc(itemsText(r.order))}">${esc(itemsText(r.order))}</td>
-      <td>${r.order.kg.toLocaleString("th-TH")} กก.</td>
-      <td class="left win">${hhmm(r.order.open)}–${hhmm(r.order.close)}<small>${esc(r.window.name)}</small></td>
-      <td class="left">${v ? `<span class="vdot" style="--c:var(${vColorVar(v.id)})">${esc(v.name)} · ${r.stop.seq}</span>` : "–"}</td>
-      <td>${r.stop ? hhmm(r.stop.arrive) : "–"}</td>
+      <td class="left items hide-m" title="${esc(itemsText(o))}">${esc(itemsText(o))}</td>
+      <td>${num(o.kg)} กก.</td>
+      <td class="left win">${hh(o.open)}–${hh(o.close)}<small>${esc(r.window.name)}</small></td>
+      <td class="left">${v ? `<span class="vdot" style="--c:var(${vColorVar(v.id)})">${esc(v.name)} · ${r.stop.seq}</span>` : "–"}${o.vehicle ? "<small>ระบุรถ</small>" : ""}</td>
+      <td>${r.stop ? `${hh(r.stop.arrive)}${etaDelta(r.stop)}` : "–"}</td>
       <td class="left">${fitHtml(r)}</td>
+      <td class="actions">${btns}</td>
     </tr>`;
   }).join("");
   $("#orderEmpty").hidden = list.length > 0;
 }
 $("#orderBody").addEventListener("click", (e) => {
+  if (e.target.closest("button")) return;
   const tr = e.target.closest("tr[data-order]");
-  if (tr) { focus = null; location.hash = `#map/${encodeURIComponent(tr.dataset.order)}`; }
+  if (tr && rowById.get(tr.dataset.order)?.order.status === "planned") { focus = null; location.hash = `#map/${encodeURIComponent(tr.dataset.order)}`; }
+});
+
+// ---------- ฟอร์มออเดอร์ ----------
+const dlg = $("#orderDialog");
+const productOptions = (sel) => Object.entries(PRODUCTS).map(([k, p]) => `<option value="${k}"${k === sel ? " selected" : ""}>${esc(p.name)} (${esc(p.unit)})</option>`).join("");
+function itemRow(it = { product: "egg", qty: 1 }) {
+  return `<div class="item-row"><select data-f="product" aria-label="สินค้า">${productOptions(it.product)}</select>
+    <input type="number" data-f="qty" min="1" max="9999" step="1" value="${esc(it.qty)}" aria-label="จำนวน"><span class="unit">${esc(PRODUCTS[it.product]?.unit ?? "")}</span>
+    <button type="button" class="link" data-f="remove" aria-label="ลบรายการ">ลบ</button></div>`;
+}
+function openOrderForm(id = null) {
+  const o = id ? state.orders.find((x) => x.id === id) : null;
+  const f = $("#orderForm");
+  f.reset();
+  f.dataset.id = id ?? "";
+  $("#orderTitle").textContent = o ? `แก้ไขออเดอร์ ${o.id}` : "เพิ่มออเดอร์";
+  const used = new Set(state.orders.filter((x) => x.status === "planned").map((x) => x.customer));
+  const sorted = [...state.customers].sort((a, b) => a.name.localeCompare(b.name, "th"));
+  $("#ofCustomer").innerHTML = `<option value="">เลือกร้าน…</option>${sorted.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(c.district)}${used.has(c.id) && c.id !== o?.customer ? " (มีออเดอร์แล้ว)" : ""}</option>`).join("")}`;
+  $("#ofWindow").innerHTML = `${Object.entries(WINDOWS).map(([k, w]) => `<option value="${k}">${esc(w.name)} ${hh(w.open)}–${hh(w.close)}</option>`).join("")}<option value="custom">กำหนดเอง</option>`;
+  $("#ofVehicle").innerHTML = `<option value="">อัตโนมัติ (ให้ระบบเลือก)</option>${state.vehicles.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.type)}${v.active ? "" : " (ปิดใช้)"}</option>`).join("")}`;
+  $("#ofItems").innerHTML = (o?.items ?? [{ product: "egg", qty: 10 }]).map(itemRow).join("");
+  $("#ofCustomer").value = o?.customer ?? "";
+  $("#ofWindow").value = o?.window ?? "allday";
+  $("#ofOpen").value = timeVal(o?.open ?? 8 * 60 + 30);
+  $("#ofClose").value = timeVal(o?.close ?? 16 * 60 + 30);
+  $("#ofVehicle").value = o?.vehicle ?? "";
+  $("#ofNote").value = o?.note ?? "";
+  $("#orderError").textContent = "";
+  updateFormSummary();
+  dlg.showModal();
+}
+function formInput() {
+  const f = $("#orderForm");
+  return {
+    id: f.dataset.id || undefined,
+    customer: $("#ofCustomer").value,
+    items: $$(".item-row", f).map((r) => ({ product: $("[data-f=product]", r).value, qty: Number($("[data-f=qty]", r).value) })),
+    window: $("#ofWindow").value,
+    open: parseHhmm($("#ofOpen").value), close: parseHhmm($("#ofClose").value),
+    note: $("#ofNote").value, vehicle: $("#ofVehicle").value || null,
+  };
+}
+function updateFormSummary() {
+  const custom = $("#ofWindow").value === "custom";
+  $("#ofCustom").hidden = !custom;
+  $$(".item-row").forEach((r) => { $(".unit", r).textContent = PRODUCTS[$("[data-f=product]", r).value]?.unit ?? ""; });
+  const kg = formInput().items.reduce((s, i) => s + (PRODUCTS[i.product]?.kg ?? 0) * (Number(i.qty) || 0), 0);
+  const maxCap = Math.max(...W.activeVehicles(state).map((v) => v.capacityKg));
+  $("#ofSummary").innerHTML = `น้ำหนักรวม <b>${num(kg)}</b> กก. · ลงของประมาณ ${serviceMinutes(kg)} นาที${kg > maxCap ? ` · <span class="bad-txt">หนักเกินรถทุกคัน (${maxCap.toLocaleString()} กก.)</span>` : ""}`;
+}
+$("#orderForm").addEventListener("input", (e) => {
+  if (e.target.id === "ofCustomer" && !$("#orderForm").dataset.id) {
+    const c = state.customers.find((x) => x.id === e.target.value);
+    if (c) $("#ofWindow").value = c.window;
+  }
+  updateFormSummary();
+});
+$("#orderForm").addEventListener("click", (e) => {
+  if (e.target.closest("[data-f=remove]")) {
+    if ($$(".item-row").length > 1) e.target.closest(".item-row").remove();
+    updateFormSummary();
+  }
+  if (e.target.closest("#ofAddItem")) {
+    if ($$(".item-row").length >= 20) return;
+    $("#ofItems").insertAdjacentHTML("beforeend", itemRow({ product: "oil", qty: 1 }));
+    updateFormSummary();
+  }
+});
+$("#orderForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (e.submitter?.value === "cancel") { dlg.close(); return; }
+  const input = formInput();
+  try {
+    const before = input.id ? rowById.get(input.id)?.stop?.vehicle : null;
+    const o = W.saveOrder(state, input);
+    let msg = input.id ? `บันทึก ${o.id} แล้ว` : `เพิ่ม ${o.id} แล้ว`;
+    if (state.plan && (!input.id || (o.vehicle && before !== o.vehicle) || !before)) {
+      const sug = W.autoPlace(state, o.id);
+      msg += sug ? ` · ใส่${placeText(sug)}` : " · ยังไม่มีรถที่รับได้";
+    }
+    if (W.isStale(state)) msg += W.simOn(state) ? ' · กด "จัดจุดที่เหลือใหม่" เพื่อจัดใหม่ทั้งหมด' : ' · กด "จัดเส้นทางใหม่" เพื่อจัดทุกคันให้ดีที่สุด';
+    save(); dlg.close(); toast(msg); render();
+  } catch (err) {
+    $("#orderError").textContent = err.message;
+  }
+});
+
+// ยืนยันการยกเลิก
+function askCancel(id) {
+  const d = $("#cancelDialog");
+  $("#cancelTitle").textContent = `ยกเลิกออเดอร์ ${id}?`;
+  $("#cancelText").textContent = `${rowById.get(id)?.customer.name ?? ""} · จะเอาออกจากเส้นทาง เวลาถึงของจุดถัดไปจะคำนวณใหม่ (คืนสถานะได้ภายหลัง)`;
+  $("#cancelReason").value = "";
+  d.dataset.id = id;
+  d.showModal();
+}
+$("#cancelForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const d = $("#cancelDialog");
+  if (e.submitter?.value !== "ok") { d.close(); return; }
+  const id = d.dataset.id;
+  d.close();
+  act(() => W.cancelOrder(state, id, $("#cancelReason").value), `ยกเลิก ${id} แล้ว`);
+});
+
+// ---------- นำเข้า CSV ----------
+let csvResult = null;
+function openCsv() {
+  csvResult = null;
+  $("#csvText").value = "";
+  $("#csvFile").value = "";
+  $("#csvPreview").innerHTML = "";
+  $("#csvImport").disabled = true;
+  $("#csvDialog").showModal();
+}
+function previewCsv(text) {
+  csvResult = readOrdersCsv(state, text);
+  const { orders, errors } = csvResult;
+  $("#csvImport").disabled = !orders.length;
+  $("#csvImport").textContent = orders.length ? `นำเข้า ${orders.length} ออเดอร์` : "นำเข้า";
+  $("#csvPreview").innerHTML = `
+    <p>${orders.length ? `${ico("good")} พร้อมนำเข้า <b>${orders.length}</b> ออเดอร์` : `${ico("warning")} ยังไม่มีออเดอร์ที่นำเข้าได้`}${errors.length ? ` · ${ico("critical")} ข้าม ${errors.length} รายการ` : ""}</p>
+    ${errors.length ? `<ul class="csv-errors">${errors.slice(0, 30).map((er) => `<li>${er.line ? `แถว ${er.line}: ` : ""}${esc(er.message)}</li>`).join("")}${errors.length > 30 ? `<li>…อีก ${errors.length - 30} รายการ</li>` : ""}</ul>` : ""}
+    ${orders.length ? `<div class="table-wrap"><table class="orders-table compact"><thead><tr><th>อ้างอิง</th><th class="left">ร้าน</th><th class="left">สินค้า</th><th>น้ำหนัก</th><th class="left">ช่วงรับของ</th></tr></thead><tbody>
+      ${orders.slice(0, 50).map((x) => `<tr><td>${esc(x.ref || `แถว ${x.lines[0]}`)}</td><td class="left">${esc(x.customerName)}</td><td class="left">${esc(itemsText(x.order))}</td><td>${num(x.order.kg)} กก.</td><td class="left">${hh(x.order.open)}–${hh(x.order.close)}${x.order.vehicle ? ` · ${esc(vehicleOf(x.order.vehicle)?.name)}` : ""}</td></tr>`).join("")}
+    </tbody></table></div>` : ""}`;
+}
+$("#csvFile").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (f.size > 200_000) { $("#csvPreview").innerHTML = `<p class="form-error">ไฟล์ใหญ่เกิน 200 KB</p>`; return; }
+  const text = await f.text();
+  $("#csvText").value = text;
+  previewCsv(text);
+});
+$("#csvText").addEventListener("input", (e) => previewCsv(e.target.value));
+$("#csvTemplate").addEventListener("click", () => {
+  const blob = new Blob([csvTemplate(state)], { type: "text/csv;charset=utf-8" });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "route-planner-orders-template.csv" });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$("#csvSample").addEventListener("click", () => {
+  const t = csvTemplate(state).replace(/^﻿/, "");
+  $("#csvText").value = t;
+  previewCsv(t);
+});
+$("#csvForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (e.submitter?.value !== "ok") { $("#csvDialog").close(); return; }
+  if (!csvResult?.orders.length) return;
+  const n = csvResult.orders.length;
+  const added = [];
+  try {
+    for (const x of csvResult.orders) added.push(W.saveOrder(state, x.input, { source: "csv" }));
+  } catch (err) { toast(err.message, "error"); }
+  let msg = `นำเข้า ${added.length} ออเดอร์แล้ว`;
+  if (added.length) {
+    try {
+      const p = W.optimize(state);
+      msg += W.simOn(state) ? " · จัดจุดที่เหลือใหม่ให้แล้ว" : " · จัดเส้นทางใหม่ให้แล้ว";
+      if (p.unassigned.length) msg += ` · ยังไม่ได้ลงรถ ${p.unassigned.length}`;
+    } catch (err) { msg += ` · ${err.message}`; }
+  }
+  save(); $("#csvDialog").close(); toast(n === added.length ? msg : `${msg} (บางรายการเพิ่มไม่ได้)`); render();
 });
 
 // ---------- รถและสมมติฐาน ----------
@@ -282,26 +740,30 @@ function renderFleet() {
     <td class="left vname"><span class="vdot" style="--c:var(${vColorVar(v.id)})">${esc(v.name)}</span><small>${esc(v.type)}</small></td>
     <td class="left"><input class="text" data-k="driver" value="${esc(v.driver)}" maxlength="40" aria-label="คนขับ ${esc(v.name)}"></td>
     <td><input type="number" data-k="capacityKg" value="${v.capacityKg}" min="50" max="20000" step="50" aria-label="น้ำหนักที่รับได้"></td>
-    <td><input type="time" data-k="start" value="${hhmm(v.start).padStart(5, "0")}" aria-label="เริ่มงาน"></td>
-    <td><input type="time" data-k="end" value="${hhmm(v.end).padStart(5, "0")}" aria-label="เลิกงาน"></td>
+    <td><input type="time" data-k="start" value="${timeVal(v.start)}" aria-label="เริ่มงาน"></td>
+    <td><input type="time" data-k="end" value="${timeVal(v.end)}" aria-label="เลิกงาน"></td>
     <td><input type="number" data-k="costPerKm" value="${v.costPerKm}" min="0" max="100" step="0.5" aria-label="ค่าน้ำมันต่อกม."></td>
     <td><input type="number" data-k="wagePerHour" value="${v.wagePerHour}" min="0" max="2000" step="5" aria-label="ค่าแรงต่อชั่วโมง"></td>
   </tr>`).join("");
   const m = state.model || DEFAULT_MODEL;
-  const rush = m.rush.map(([a, b]) => `${hhmm(a)}–${hhmm(b)}`).join(" และ ");
+  const rush = m.rush.map(([a, b]) => `${hh(a)}–${hh(b)}`).join(" และ ");
   $("#assumptions").innerHTML = `<div class="card-head"><h2>สมมติฐานที่ใช้คำนวณ</h2></div>
     <div class="assume">
       <dl>
         <dt>ระยะทาง</dt><dd>ระยะเส้นตรง × ${m.roadFactor} (ถนนจริงอ้อมกว่าเส้นตรง)</dd>
         <dt>ความเร็วเฉลี่ย</dt><dd>${m.speedKmh} กม./ชม. · ช่วงรถติด ${rush} เหลือ ${m.rushKmh} กม./ชม.</dd>
-        <dt>เวลาลงของ</dt><dd>8 นาที + 1 นาทีต่อทุก 25 กก.</dd>
-        <dt>ช่วงรับของ</dt><dd>${Object.values(WINDOWS).map((w) => `${w.name} ${hhmm(w.open)}–${hhmm(w.close)}`).join(" · ")}</dd>
+        <dt>เวลาลงของ</dt><dd>8 นาที + 1 นาทีต่อทุก 25 กก. · ส่งไม่สำเร็จเสียเวลา ${FAIL_MIN} นาที</dd>
+        <dt>ช่วงรับของ</dt><dd>${Object.values(WINDOWS).map((w) => `${w.name} ${hh(w.open)}–${hh(w.close)}`).join(" · ")}</dd>
         <dt>ต้นทุน</dt><dd>ระยะทาง × ค่าน้ำมัน+สึกหรอ + ชั่วโมงที่รถออกจากคลังจนกลับ × ค่าแรง</dd>
       </dl>
       <p><b>วิธีจัดเส้นทาง:</b> ใส่ทีละจุดลงตำแหน่งที่เพิ่มต้นทุนน้อยที่สุด โดยให้จุดที่ "ถ้าไม่ได้ที่ดีที่สุดจะเสียมาก" ได้ลงก่อน (regret insertion)
       แล้วปรับปรุงซ้ำด้วยการย้ายจุด สลับจุดข้ามคัน และกลับลำดับช่วงที่เส้นทางตัดกัน (2-opt) จนไม่มีทางที่ดีกว่า
       น้ำหนักเกินรถห้ามเด็ดขาด ส่วนการไปถึงหลังเวลาที่ลูกค้าสะดวกและกลับเกินเวลาเลิกงานจะถูกหักคะแนนหนัก
-      (สาย ${PENALTY.latePerMin} บาท/นาที + ${PENALTY.lateStop} บาทต่อจุด) ระบบจึงเลี่ยงเกือบทุกครั้ง</p>
+      (สาย ${PENALTY.latePerMin} บาท/นาที + ${PENALTY.lateStop} บาทต่อจุด) ระบบจึงเลี่ยงเกือบทุกครั้ง
+      รถที่ล็อกลำดับไว้จะไม่ถูกแตะ และออเดอร์ที่ระบุรถจะไปกับคันนั้นเท่านั้น</p>
+      <p><b>ระหว่างวัน:</b> รถติดที่แจ้งจะทำให้ช่วงที่รถกำลังทำอยู่ (ขับ/ลงของ) ยาวขึ้น แล้วเวลาถึงจุดที่เหลือคำนวณต่อจากนั้น
+      ช่วงที่ต้องรอร้านเปิดจะช่วยซับความล่าช้าได้บางส่วน · ปุ่ม "จัดจุดที่เหลือใหม่" คงจุดที่รถไปถึงแล้วไว้ที่เดิม และจัดเฉพาะจุดที่เหลือข้ามทุกคัน
+      (รถที่ยังไม่ออกจะออกได้เร็วสุดคือเวลาปัจจุบัน)</p>
     </div>`;
 }
 $("#fleetBody").addEventListener("change", (e) => {
@@ -312,7 +774,7 @@ $("#fleetBody").addEventListener("change", (e) => {
   const value = k === "active" ? input.checked : ["start", "end"].includes(k) ? parseHhmm(input.value) : k === "driver" ? input.value : Number(input.value);
   try {
     if (value === null) throw new Error("เวลาไม่ถูกต้อง");
-    updateVehicle(state, tr.dataset.vehicle, { [k]: value });
+    W.updateVehicle(state, tr.dataset.vehicle, { [k]: value });
     $("#fleetError").textContent = "";
     save();
     input.blur();
@@ -323,31 +785,72 @@ $("#fleetBody").addEventListener("change", (e) => {
   }
 });
 
+// ---------- ใบงานคนขับ (พิมพ์) ----------
+function sheetHtml(r) {
+  const v = vehicleOf(r.vehicle);
+  const pr = W.simOn(state) ? W.routeProgress(r, state.sim.now) : null;
+  const body = r.schedule.map((s, i) => {
+    const row = rowById.get(s.stop), o = row.order, c = row.customer;
+    return `<tr><td class="n">${i + 1}</td><td class="t">${hh(s.arrive)}<small>รับ ${hh(o.open)}–${hh(o.close)}</small></td>
+      <td><b>${esc(c.name)}</b><small>${esc(c.address)} · ${esc(c.district)}</small><small>ติดต่อ ${esc(c.contact)} ${esc(c.phone)}</small></td>
+      <td>${o.items.map((it) => `${esc(it.name)} ${it.qty} ${esc(it.unit)}`).join("<br>")}<small>${o.id} · ${num(o.kg)} กก.</small>${o.note ? `<small class="note">${esc(o.note)}</small>` : ""}</td>
+      <td class="sign">${pr && pr.statuses[i] === "delivered" ? "ส่งแล้ว" : pr && pr.statuses[i] === "failed" ? "ไม่สำเร็จ" : ""}</td></tr>`;
+  }).join("");
+  return `<section class="sheet">
+    <header><div><h1>ใบงานส่งของ · ${esc(v.name)}</h1><p>${esc(v.type)} · คนขับ ${esc(v.driver)} · ${esc(dayText())}</p></div>
+      <div class="sum"><b>${r.stops.length}</b> จุด · <b>${num(r.load)}</b> กก. · ${km(r.km)} กม.<br>ออกจากคลัง ${hh(r.departAt)} · กลับประมาณ ${hh(r.returnAt)}</div></header>
+    <table><thead><tr><th>#</th><th>ถึงประมาณ</th><th>ร้าน / ที่อยู่ / ผู้ติดต่อ</th><th>สินค้า</th><th>ผู้รับเซ็นชื่อ</th></tr></thead><tbody>${body}</tbody></table>
+    <footer>${esc(state.depot.name)} · เวลาเป็นค่าประมาณจากระยะเส้นตรง ไม่ใช่เส้นทางถนนจริง${state.sample ? " · ข้อมูลสมมติ (ร้าน ผู้ติดต่อ และเบอร์โทรไม่มีอยู่จริง)" : ""}</footer>
+  </section>`;
+}
+function printSheets(vehicleId = null) {
+  const rs = (view?.routes ?? []).filter((r) => r.stops.length && (!vehicleId || r.vehicle === vehicleId));
+  if (!rs.length) { toast("ยังไม่มีเส้นทางให้พิมพ์", "error"); return; }
+  $("#printArea").innerHTML = rs.map(sheetHtml).join("");
+  window.print();
+}
+window.addEventListener("afterprint", () => { $("#printArea").innerHTML = ""; });
+
 // ---------- ปุ่มคำสั่ง ----------
 function runOptimize() {
-  try {
-    const p = optimize(state);
-    save();
-    const sv = savings(p);
-    toast(`จัดเส้นทางแล้ว ${p.totals.stops} จุด ${km(p.totals.km)} กม. (${p.stats.ms} มิลลิวินาที)${sv && sv.kmPct > 0 ? ` · สั้นกว่าจัดตามลำดับ ${sv.kmPct}%` : ""}`);
-  } catch (err) {
-    toast(err.message);
-  }
-  render();
+  const locked = Object.keys(state.plan?.locked ?? {}).filter((id) => vehicleOf(id)?.active);
+  const keep = locked.length ? ` · คงลำดับ${locked.map((id) => vehicleOf(id).name).join(", ")} ที่ล็อกไว้` : "";
+  act(() => W.optimize(state), (p) => {
+    if (p.replanned) {
+      const d = p.before.lateStops - p.after.lateStops;
+      return `จัดจุดที่เหลือใหม่แล้ว (จุดที่รถไปถึงแล้วอยู่ที่เดิม) · ${d > 0 ? `จุดสายลดจาก ${p.before.lateStops} เหลือ ${p.after.lateStops}` : p.after.lateStops ? `ยังสาย ${p.after.lateStops} จุด` : "ไม่มีจุดสาย"} · ระยะทางรวม ${km(p.after.km)} กม.${p.unassigned.length ? ` · ยังไม่ได้ลงรถ ${p.unassigned.length}` : ""}${keep}`;
+    }
+    const sv = W.savings(p);
+    return `จัดเส้นทางแล้ว ${p.totals.stops} จุด ${km(p.totals.km)} กม. (${p.stats.ms} มิลลิวินาที)${keep || (sv && sv.kmPct > 0 ? ` · สั้นกว่าจัดตามลำดับ ${sv.kmPct}%` : "")}`;
+  });
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-action]");
   if (!b) { if (!e.target.closest(".menu")) $(".menu").removeAttribute("open"); return; }
   $(".menu").removeAttribute("open");
-  if (b.dataset.action === "optimize") runOptimize();
-  if (b.dataset.action === "reset") {
-    if (!confirm("โหลดข้อมูลตัวอย่างใหม่? การแก้ไขข้อมูลรถจะหายไป")) return;
-    state = sampleState(); focus = null; fitted = false;
-    optimize(state); save(); toast("โหลดตัวอย่างใหม่และจัดเส้นทางแล้ว"); render();
+  const a = b.dataset.action;
+  if (a === "optimize") runOptimize();
+  if (a === "unlock-all") act(() => { if (state.plan) state.plan.locked = {}; }, "ปลดล็อกทุกคันแล้ว");
+  if (a === "add-order") openOrderForm();
+  if (a === "import-csv") openCsv();
+  if (a === "print") printSheets(b.dataset.vehicle || null);
+  if (a === "sim-start") act(() => W.startSim(state), (s) => `เริ่มจำลองที่ ${hh(s.now)} กด "เล่น" หรือเดินเวลาทีละช่วง`);
+  if (a === "sim-step") act(() => W.advanceClock(state, Number(b.dataset.min)));
+  if (a === "sim-play") togglePlay();
+  if (a === "sim-undo") act(() => W.removeEvent(state, b.dataset.id), "ลบเหตุการณ์แล้ว เวลาถึงคำนวณใหม่");
+  if (a === "sim-reset") {
+    if (!confirm("หยุดจำลองและล้างเหตุการณ์ทั้งหมด? (ลำดับที่จัดเองยังอยู่)")) return;
+    stopPlay(); act(() => W.resetSim(state), "หยุดจำลองแล้ว กลับสู่โหมดวางแผน");
+  }
+  if (a === "reset") {
+    if (!confirm("โหลดข้อมูลตัวอย่างใหม่? ออเดอร์ที่เพิ่ม การแก้ไขรถ และลำดับที่จัดเองจะหายไป")) return;
+    stopPlay();
+    state = W.sampleState(); focus = null; fitted = false;
+    W.optimize(state); save(); toast("โหลดตัวอย่างใหม่และจัดเส้นทางแล้ว"); render();
   }
 });
 
 // เริ่มต้น: ถ้ายังไม่เคยจัดเส้นทาง จัดให้เลย (ใช้เวลาไม่ถึงครึ่งวินาที)
 initOrderFilters();
-if (!state.plan) { try { optimize(state); save(); } catch { /* ไม่มีรถหรือออเดอร์ */ } }
+if (!state.plan) { try { W.optimize(state); save(); } catch { /* ไม่มีรถหรือออเดอร์ */ } }
 render();
