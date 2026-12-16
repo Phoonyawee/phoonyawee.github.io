@@ -24,6 +24,9 @@
     <a href="#orders" data-tab="orders">ออเดอร์ <span class="count" id="tabLate"></span></a>
     <a href="#fleet" data-tab="fleet">รถและสมมติฐาน</a>
   </nav>
+  <div class="top-actions">
+  <button type="button" class="pill off" id="aiPill" title="โหมดของผู้ช่วย: ออฟไลน์ หรือ AI จริง">โหมดออฟไลน์</button>
+  <button type="button" class="btn" data-action="assistant" title="สั่งงานด้วยข้อความ หรืออ่านออเดอร์จากแชทลูกค้า">ผู้ช่วย</button>
   <details class="menu">
     <summary class="btn ghost">ข้อมูล</summary>
     <div class="menu-list">
@@ -31,12 +34,14 @@
       <button type="button" data-action="unlock-all">ปลดล็อกลำดับทุกคัน</button>
       <hr>
       <button type="button" data-action="add-order">เพิ่มออเดอร์</button>
+      <button type="button" data-action="chat-orders">อ่านออเดอร์จากแชทลูกค้า</button>
       <button type="button" data-action="import-csv">นำเข้าออเดอร์จาก CSV</button>
       <button type="button" data-action="print">พิมพ์ใบงานทุกคัน</button>
       <hr>
       <button type="button" data-action="reset">โหลดตัวอย่างใหม่</button>
     </div>
   </details>
+  </div>
 </header>
 
 <main>
@@ -114,7 +119,7 @@
   </section>
 
   <footer class="foot">
-    ข้อมูลตัวอย่างเป็นเรื่องสมมติ (ร้าน นพเก้า ฟู้ดซัพพลาย ร้านค้า ผู้ติดต่อ และเบอร์โทรไม่มีอยู่จริง พิกัดสุ่มรอบย่านจริงเพื่อให้แผนที่ดูสมจริงเท่านั้น) · ข้อมูลอยู่ในเบราว์เซอร์นี้เท่านั้น<br>
+    ข้อมูลตัวอย่างเป็นเรื่องสมมติ (ร้าน นพเก้า ฟู้ดซัพพลาย ร้านค้า ผู้ติดต่อ และเบอร์โทรไม่มีอยู่จริง พิกัดสุ่มรอบย่านจริงเพื่อให้แผนที่ดูสมจริงเท่านั้น) · ข้อมูลอยู่ในเบราว์เซอร์นี้เท่านั้น ยกเว้นเมื่อเปิดโหมด AI ของผู้ช่วย ข้อความกับรายการรถ/ออเดอร์แบบย่อ (ไม่มีเบอร์โทร ผู้ติดต่อ ที่อยู่) จะถูกส่งไปให้ AI แปลและไม่ได้เก็บไว้<br>
     ระยะทางและเวลาเป็นค่าประมาณจากระยะเส้นตรง ไม่ใช่เส้นทางถนนหรือสภาพจราจรจริง · แผนที่ © ผู้ร่วมพัฒนา OpenStreetMap
   </footer>
 </main>
@@ -167,10 +172,57 @@
   </form>
 </dialog>
 
+<!-- ผู้ช่วย: สั่งงานด้วยข้อความ / อ่านออเดอร์จากแชท -->
+<dialog id="asstDialog" class="dlg wide" aria-labelledby="asstTitle">
+  <form id="asstForm" novalidate>
+    <div class="asst-head"><h2 id="asstTitle">ผู้ช่วยจัดรถ</h2><span class="ai-tag" id="asstMode"></span></div>
+    <div class="seg-tabs" role="tablist" aria-label="งานของผู้ช่วย">
+      <button type="button" role="tab" data-mode="command" aria-selected="true">สั่งงานด้วยข้อความ</button>
+      <button type="button" role="tab" data-mode="chat" aria-selected="false">ออเดอร์จากแชทลูกค้า</button>
+    </div>
+    <div id="asstCommand">
+      <label class="field"><span>บอกสิ่งที่เปลี่ยน เช่น รถเสีย รถติด ลูกค้ายกเลิก ขอเปลี่ยนเวลา หรือให้ไปกับรถคันไหน</span>
+        <textarea id="cmdText" rows="3" maxlength="500" placeholder="เช่น รถ 3 เสีย ย้ายงานไปคันอื่น"></textarea></label>
+      <div class="examples" id="cmdExamples"></div>
+    </div>
+    <div id="asstChat" hidden>
+      <label class="field"><span>วางข้อความแชทที่ลูกค้าสั่งของ (หลายร้านในข้อความเดียวได้ บรรทัดที่ไม่มีชื่อร้านถือเป็นของร้านก่อนหน้า)</span>
+        <textarea id="chatText" rows="7" maxlength="4000" placeholder="[08:02] ครัวป้าแดง: พรุ่งนี้ขอไข่ไก่ 12 แผง น้ำมันพืช 2 ปี๊บ"></textarea></label>
+      <div class="examples"><button type="button" class="link" id="chatSample">ใส่ตัวอย่างแชท (สมมติ)</button></div>
+    </div>
+    <p class="hint" id="asstNote"></p>
+    <div id="asstResult" aria-live="polite"></div>
+    <p class="form-error" id="asstError" role="alert"></p>
+    <div class="dlg-actions"><button type="submit" class="btn ghost" value="close" formnovalidate>ปิด</button><button type="submit" class="btn ghost" value="read" id="asstRead">อ่านข้อความ</button><button type="submit" class="btn" value="apply" id="asstApply" disabled>ยืนยัน</button></div>
+  </form>
+</dialog>
+
+<dialog id="aiDialog" class="dlg small" aria-labelledby="aiTitle">
+  <form id="aiForm" novalidate>
+    <h2 id="aiTitle">โหมด AI ของผู้ช่วย</h2>
+    <div id="aiOff">
+      <p class="hint">ปกติผู้ช่วยแปลข้อความด้วยกฎภาษาไทยพื้นฐานในเบราว์เซอร์ (ไม่เสียค่า AI) เปิดโหมด AI เพื่อให้ Claude แปลคำสั่งภาษาพูดและอ่านแชทลูกค้าได้หลากหลายขึ้น
+        ใช้ได้วันละ 10 ครั้ง (ถ้า AI ทำไม่สำเร็จจะไม่นับ) การจัดเส้นทางยังคำนวณด้วยระบบเดิม และต้องกดยืนยันทุกครั้ง</p>
+      <label class="field"><span>คีย์เวิร์ด</span><input name="keyword" id="aiKeyword" autocomplete="off" placeholder="พิมพ์คีย์เวิร์ดเพื่อเปิดโหมด AI"></label>
+    </div>
+    <div id="aiOn" hidden>
+      <p id="aiOnText"></p>
+      <p class="hint">ส่งให้ AI เฉพาะข้อความที่พิมพ์/วาง (ปิดเบอร์โทร อีเมล ไลน์ก่อนส่ง) กับรายชื่อรถ และออเดอร์ (เลขที่ ชื่อร้าน ย่าน น้ำหนัก เวลา) ไม่ส่งผู้ติดต่อ ที่อยู่ พิกัด และชื่อคนขับ ไม่ได้เก็บไว้</p>
+    </div>
+    <p class="form-error" id="aiError" role="alert"></p>
+    <div class="dlg-actions">
+      <button type="submit" class="btn ghost" value="close" formnovalidate>ปิด</button>
+      <button type="submit" class="btn ghost" value="off" id="btnAiOff" hidden>กลับเป็นออฟไลน์</button>
+      <button type="submit" class="btn" value="on" id="btnAiOn">เปิดโหมด AI</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="printArea"></div>
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="vendor/chart.umd.min.js"></script>
+<script src="config.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

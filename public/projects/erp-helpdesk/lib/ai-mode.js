@@ -1,6 +1,6 @@
 // สลับโหมดแชท: ออฟไลน์ (สคริปต์ในเบราว์เซอร์ ไม่มีค่าใช้จ่าย) <-> AI จริง (Claude ผ่าน backend + MCP)
 // เปิดโหมด AI ด้วยการพิมพ์คีย์เวิร์ดในช่องแชท หน้าเว็บเก็บแค่ hash ของคีย์เวิร์ด ตัวจริงอยู่ใน env ของ backend
-// ไฟล์นี้มีสี่ชุดที่เหมือนกัน: ai-sales-dashboard/lib, opd-dashboard/lib, invoice-matching/lib และ erp-helpdesk/lib (มี test ตรวจว่าตรงกัน)
+// ไฟล์นี้มีห้าชุดที่เหมือนกัน: ai-sales-dashboard/lib, opd-dashboard/lib, invoice-matching/lib, erp-helpdesk/lib และ route-planner/lib (มี test ตรวจว่าตรงกัน)
 
 /** ทำให้คีย์เวิร์ดเทียบกันได้: ไม่สนช่องว่าง ตัวพิมพ์ เครื่องหมาย และคำลงท้ายสุภาพ */
 export function normalizeKeyword(text) {
@@ -41,7 +41,7 @@ export function fullMessage(status) {
 }
 
 /**
- * @param {{apiBase: string, project: "sales"|"opd"|"invoice", keywordHash: string, onChange?: (s: object) => void}} o
+ * @param {{apiBase: string, project: "sales"|"opd"|"invoice"|"helpdesk"|"route", keywordHash: string, onChange?: (s: object) => void}} o
  */
 export function createAiMode({ apiBase, project, keywordHash: expected, onChange = () => {} }) {
   const API = (apiBase || "").replace(/\/$/, "");

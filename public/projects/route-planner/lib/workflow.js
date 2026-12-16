@@ -6,7 +6,7 @@ import { DEFAULT_MODEL } from "./geo.js";
 import { solve, baseline, evaluate, bestInsertion } from "./solver.js";
 import { sampleCustomers, sampleOrders, SAMPLE_DATE } from "./sample-data.js";
 
-export const emptySim = () => ({ now: null, events: [], depart: {} });
+export const emptySim = () => ({ now: null, events: [], depart: {}, broken: [] });
 
 export function sampleState() {
   const customers = sampleCustomers();
@@ -19,7 +19,7 @@ export function sampleState() {
 
 /** เติมช่องที่เพิ่มในเฟสหลัง ให้ข้อมูลที่เก็บไว้จากเวอร์ชันก่อนยังใช้ได้ */
 export function upgradeState(s) {
-  s.sim = s.sim && Array.isArray(s.sim.events) ? { now: s.sim.now ?? null, events: s.sim.events, depart: s.sim.depart ?? {} } : emptySim();
+  s.sim = s.sim && Array.isArray(s.sim.events) ? { now: s.sim.now ?? null, events: s.sim.events, depart: s.sim.depart ?? {}, broken: s.sim.broken ?? [] } : emptySim();
   if (s.plan) { s.plan.locked ??= {}; s.plan.unassigned ??= []; }
   for (const o of s.orders) o.vehicle ??= null;
   return s;
@@ -28,6 +28,8 @@ export function upgradeState(s) {
 export const customerOf = (state, order) => state.customers.find((c) => c.id === order.customer);
 export const activeVehicles = (state) => state.vehicles.filter((v) => v.active);
 export const simOn = (state) => state.sim?.now != null;
+/** รถที่แจ้งว่าเสียระหว่างจำลอง (ออกจากคลังไปแล้ว ปิดใช้ไม่ได้ แต่ไม่รับงานเพิ่ม) */
+export const brokenOf = (state) => (simOn(state) ? state.sim.broken ?? [] : []);
 const vName = (state, id) => state.vehicles.find((v) => v.id === id)?.name ?? id;
 
 /** โจทย์ที่ส่งให้ตัวจัดเส้นทาง: รถที่ใช้งาน + ออเดอร์ที่ยังต้องส่ง */
@@ -81,7 +83,7 @@ export function replanRemaining(state, at = new Date().toISOString()) {
   const prefix = {}, fixed = {};
   for (const r of view.routes) {
     const p = routeProgress(r, state.sim.now);
-    if (state.plan.locked[r.vehicle] || p.phase === "back" || p.phase === "returning") fixed[r.vehicle] = r.stops;
+    if (state.plan.locked[r.vehicle] || brokenOf(state).includes(r.vehicle) || p.phase === "back" || p.phase === "returning") fixed[r.vehicle] = r.stops;
     else prefix[r.vehicle] = r.stops.slice(0, p.from);
   }
   const plan = solve({ ...problem, fixed: Object.keys(fixed).length ? fixed : null, prefix, live: liveOf(state) });
@@ -331,7 +333,7 @@ function insertLimits(state, view) {
   if (simOn(state)) for (const r of view.routes) {
     const p = routeProgress(r, state.sim.now);
     from[r.vehicle] = p.from;
-    if (p.phase === "back" || p.phase === "returning") back.push(r.vehicle);
+    if (p.phase === "back" || p.phase === "returning" || brokenOf(state).includes(r.vehicle)) back.push(r.vehicle);
   }
   return { from, back };
 }
@@ -356,6 +358,7 @@ export function moveStop(state, orderId, vehicleId, index, { lock = true } = {})
   if (o.vehicle && o.vehicle !== vehicleId) throw new Error(`${orderId} ระบุให้ไปกับ${vName(state, o.vehicle)} เท่านั้น (แก้ได้ที่ออเดอร์)`);
   const target = view.routes.find((x) => x.vehicle === vehicleId);
   const { from, back } = insertLimits(state, view);
+  if (brokenOf(state).includes(vehicleId)) throw new Error(`${v.name} แจ้งว่าเสียแล้ว รับงานเพิ่มไม่ได้`);
   if (back.includes(vehicleId)) throw new Error(`${v.name} ส่งครบและกำลังกลับ/กลับถึงคลังแล้ว`);
   const load = (target?.load ?? 0) - (r?.vehicle === vehicleId ? o.kg : 0);
   if (load + o.kg > v.capacityKg + 1e-9) throw new Error(`${v.name} รับน้ำหนักไม่พอ (${Math.round(load).toLocaleString()} + ${o.kg.toLocaleString()} เกิน ${v.capacityKg.toLocaleString()} กก.)`);
@@ -479,6 +482,36 @@ export function reportFailed(state, orderId, reason = "") {
   state.sim.events.push(e);
   return e;
 }
+/**
+ * รถเสีย: ก่อนออกจากคลัง = ปิดใช้งาน, ออกไปแล้ว (ระหว่างจำลอง) = จุดที่ยังไปไม่ถึงออกจากรถคันนี้ทั้งหมด รถกลับคลังจากจุดล่าสุด
+ * ออเดอร์ที่ระบุให้ไปกับรถคันนี้ถูกยกเลิกการระบุรถ (ไม่อย่างนั้นจะไม่มีคันไหนรับได้) คืน { mode, moved, unpinned }
+ */
+export function breakdownVehicle(state, vehicleId) {
+  const v = state.vehicles.find((x) => x.id === vehicleId);
+  if (!v) throw new Error(`ไม่พบรถ ${vehicleId}`);
+  if (!v.active) throw new Error(`${v.name} ปิดใช้งานอยู่แล้ว`);
+  const departed = simOn(state) && state.sim.depart[vehicleId] != null;
+  let moved = [];
+  if (departed) {
+    if (brokenOf(state).includes(vehicleId)) throw new Error(`${v.name} แจ้งว่าเสียไปแล้ว`);
+    const r = planView(state).routes.find((x) => x.vehicle === vehicleId);
+    const p = routeProgress(r, state.sim.now);
+    if (p.phase === "back") throw new Error(`${v.name} กลับถึงคลังแล้ว`);
+    moved = r.stops.slice(p.from);
+    routeRec(state, vehicleId).stops = r.stops.slice(0, p.from);
+    state.sim.broken = [...brokenOf(state), vehicleId];
+    state.plan.locked[vehicleId] = true;
+    state.plan.unassigned = [...(state.plan.unassigned ?? []).filter((u) => !moved.includes(u.stop)), ...moved.map((stop) => ({ stop, reason: `${v.name} เสีย` }))];
+  } else {
+    if (activeVehicles(state).length <= 1) throw new Error("ต้องเปิดใช้รถอย่างน้อย 1 คัน");
+    moved = state.plan?.routes.find((x) => x.vehicle === vehicleId)?.stops.filter((id) => state.orders.find((o) => o.id === id)?.status === "planned") ?? [];
+    v.active = false;
+  }
+  const unpinned = [];
+  for (const o of state.orders) if (o.status === "planned" && o.vehicle === vehicleId) { o.vehicle = null; unpinned.push(o.id); }
+  return { mode: departed ? "breakdown" : "off", moved, unpinned };
+}
+
 export function removeEvent(state, id) {
   if (!simOn(state)) return;
   state.sim.events = state.sim.events.filter((e) => e.id !== id);

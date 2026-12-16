@@ -1,4 +1,4 @@
-// AI Delivery Route Planner: หน้าเว็บ (โหมดออฟไลน์ ทำงานในเบราว์เซอร์ทั้งหมด)
+// AI Delivery Route Planner: หน้าเว็บ (ทำงานในเบราว์เซอร์ทั้งหมด ผู้ช่วยเรียก AI ผ่าน backend เมื่อเปิดโหมด AI เท่านั้น)
 // ตรรกะอยู่ใน lib/ (ใช้ร่วมกับ Node และชุดทดสอบ) ไฟล์นี้ดูแลเฉพาะหน้าจอ แผนที่ การเก็บข้อมูล และการกดปุ่ม
 /* global L */
 import { WINDOWS, PRODUCTS, serviceMinutes } from "./lib/catalog.js";
@@ -7,6 +7,11 @@ import { PENALTY, FAIL_MIN } from "./lib/solver.js";
 import * as W from "./lib/workflow.js";
 import { readOrdersCsv, csvTemplate } from "./lib/csv.js";
 import { chartCard, destroyIn, registerEntities } from "./charts.js";
+import { parseCommandOffline, previewCommand, needsReoptimize, commandExamples } from "./lib/commands.js";
+import { parseChatOffline, draftChatOrders, chatSample, itemsLabel } from "./lib/chat-orders.js";
+import { commandContext, chatContext } from "./lib/ai-prompts.js";
+import { maskContacts } from "./lib/thai-text.js";
+import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -362,7 +367,7 @@ function renderRouteList() {
     return `<div class="route${on ? " on" : ""}${dim ? " dim" : ""}" style="--c:var(${vColorVar(r.vehicle)})">
       <button type="button" class="route-head" data-vehicle="${esc(r.vehicle)}" aria-pressed="${on}">
         <span><span class="name">${esc(v.name)} <small>${esc(v.type)} · ${esc(v.driver)}</small></span>
-          <div class="meta">${pr ? `<b>${PHASE[pr.phase](r, pr)}</b> · ส่งแล้ว ${pr.done}/${r.stops.length}${late >= 3 ? ` · <span class="bad-txt">ช้ากว่าแผน ${mins(late)}</span>` : ""}` : r.stops.length ? `ออก ${hh(r.departAt)} · กลับ ${hh(r.returnAt)} · ${r.stops.length} จุด` : "ไม่มีงาน"}${r.lateStops ? ` · <b class="bad-txt">สาย ${r.lateStops}</b>` : ""}</div>
+          <div class="meta">${pr ? `${W.brokenOf(state).includes(r.vehicle) ? '<b class="bad-txt">แจ้งเสีย ไม่รับงานเพิ่ม</b> · ' : ""}<b>${PHASE[pr.phase](r, pr)}</b> · ส่งแล้ว ${pr.done}/${r.stops.length}${late >= 3 ? ` · <span class="bad-txt">ช้ากว่าแผน ${mins(late)}</span>` : ""}` : r.stops.length ? `ออก ${hh(r.departAt)} · กลับ ${hh(r.returnAt)} · ${r.stops.length} จุด` : "ไม่มีงาน"}${r.lateStops ? ` · <b class="bad-txt">สาย ${r.lateStops}</b>` : ""}</div>
           <div class="meter" title="บรรทุก ${util}%"><span style="width:${Math.min(100, util)}%"></span></div>
           <div class="meta">บรรทุก ${Math.round(r.load).toLocaleString("th-TH")}/${v.capacityKg.toLocaleString("th-TH")} กก. (${util}%)</div>${over}</span>
         <span class="right"><b>${km(r.km)}</b> กม.<br><span class="meta">${baht(r.cost)} บาท</span></span>
@@ -811,6 +816,265 @@ function printSheets(vehicleId = null) {
 }
 window.addEventListener("afterprint", () => { $("#printArea").innerHTML = ""; });
 
+// ---------- ผู้ช่วย: สั่งงานด้วยข้อความ และอ่านออเดอร์จากแชท ----------
+// ปกติแปลด้วยกฎภาษาไทยในเบราว์เซอร์ (lib/commands.js, lib/chat-orders.js) เปิดโหมด AI แล้วให้ Claude แปลแทน
+// ไม่ว่าแบบไหน ระบบลองทำกับสำเนาข้อมูลก่อน แสดงผลต่าง แล้วผู้ใช้กดยืนยันจึงใช้จริง
+const cfg = window.AI_DASHBOARD_CONFIG || {};
+const ai = createAiMode({ apiBase: cfg.apiBase, project: "route", keywordHash: cfg.keywordHash, onChange: () => updateAiUi() });
+let asstMode = "command";
+let pending = null; // { kind: "command", actions, ..., preview, snapshot } | { kind: "chat", drafts }
+let asstBusy = false;
+
+function updateAiUi() {
+  const pill = $("#aiPill");
+  pill.className = `pill ${ai.active ? "on" : "off"}`;
+  pill.textContent = ai.active ? `AI · ${modelName(ai.model)}${ai.status ? ` · ${remainingText(ai.status)}` : ""}` : "โหมดออฟไลน์";
+  $("#asstMode").textContent = ai.active ? `แปลด้วย ${modelName(ai.model)}` : "แปลแบบออฟไลน์";
+  $("#asstNote").textContent = asstMode === "command"
+    ? (ai.active
+      ? "โหมด AI: ส่งข้อความกับรายชื่อรถและออเดอร์ (เลขที่ ชื่อร้าน ย่าน น้ำหนัก เวลา) ไม่ส่งเบอร์โทร ผู้ติดต่อ ที่อยู่ ชื่อคนขับ · AI แค่แปลความ ระบบจัดเส้นทางเอง"
+      : "แปลด้วยกฎภาษาไทยพื้นฐาน เข้าใจรูปแบบที่พบบ่อย (รถเสีย รถติด ยกเลิก เปลี่ยนเวลา ระบุรถ ย้ายรถ) อยากพิมพ์อิสระกว่านี้ให้เปิดโหมด AI ที่ปุ่มมุมบน")
+    : (ai.active
+      ? "โหมด AI: ปิดเบอร์โทร อีเมล ไลน์ในข้อความก่อนส่ง และส่งรายชื่อร้าน (รหัส ชื่อ ย่าน) ไปให้จับคู่ ข้อความลูกค้าเป็นข้อมูล ระบบไม่ทำตามคำสั่งในแชท"
+      : "อ่านด้วยกฎภาษาไทยพื้นฐาน: จับคู่ชื่อร้านกับรายชื่อลูกค้า หาสินค้า+จำนวน และเวลา ร้านที่ไม่อยู่ในรายชื่อจะไม่ถูกเพิ่ม (ไม่ค้นหาที่อยู่จากอินเทอร์เน็ต)");
+}
+function openAssistant(mode) {
+  stopPlay();
+  setAsstMode(mode);
+  $("#cmdExamples").innerHTML = commandExamples(state).map((t) => `<button type="button" class="chip-btn" data-example="${esc(t)}">${esc(t)}</button>`).join("");
+  $("#asstDialog").showModal();
+  (mode === "chat" ? $("#chatText") : $("#cmdText")).focus();
+}
+function setAsstMode(mode) {
+  asstMode = mode;
+  $$("#asstForm [role=tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === mode)));
+  $("#asstCommand").hidden = mode !== "command";
+  $("#asstChat").hidden = mode !== "chat";
+  $("#asstRead").textContent = mode === "command" ? "ดูผลก่อนยืนยัน" : "อ่านออเดอร์";
+  clearAsstResult();
+  updateAiUi();
+}
+function clearAsstResult() {
+  pending = null;
+  $("#asstResult").innerHTML = "";
+  $("#asstError").textContent = "";
+  $("#asstApply").disabled = true;
+  $("#asstApply").textContent = "ยืนยัน";
+}
+$("#asstForm").addEventListener("click", (e) => {
+  const tab = e.target.closest("[role=tab]");
+  if (tab) { setAsstMode(tab.dataset.mode); return; }
+  const ex = e.target.closest("[data-example]");
+  if (ex) { $("#cmdText").value = ex.dataset.example; clearAsstResult(); readAssistant(); return; }
+  if (e.target.closest("#chatSample")) { $("#chatText").value = chatSample(state); clearAsstResult(); }
+  const all = e.target.closest("[data-chat-all]");
+  if (all) { $$("#asstResult input[data-pick]").forEach((x) => { x.checked = all.dataset.chatAll === "1"; }); updateChatApply(); }
+});
+$("#asstForm").addEventListener("input", (e) => {
+  if (e.target.id === "cmdText" || e.target.id === "chatText") { if (pending) clearAsstResult(); }
+  if (e.target.matches("input[data-pick]")) updateChatApply();
+  if (e.target.id === "asstReopt" && pending?.kind === "command") showCommandPreview(pending.parsed, { reoptimize: e.target.checked });
+});
+$("#asstForm").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); readAssistant(); }
+});
+$("#asstForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = e.submitter?.value;
+  if (v === "close") { $("#asstDialog").close(); return; }
+  if (v === "read") readAssistant();
+  if (v === "apply") applyAssistant();
+});
+
+function busy(on, text = "") {
+  asstBusy = on;
+  $("#asstRead").disabled = on;
+  if (on) { $("#asstApply").disabled = true; $("#asstResult").innerHTML = `<p class="hint busy-text">${esc(text)}</p>`; }
+}
+
+async function readAssistant() {
+  if (asstBusy) return;
+  const box = asstMode === "command" ? $("#cmdText") : $("#chatText");
+  const text = box.value.trim();
+  clearAsstResult();
+  if (!text) { $("#asstError").textContent = asstMode === "command" ? "พิมพ์สิ่งที่ต้องการก่อน" : "วางข้อความแชทก่อน"; return; }
+  // พิมพ์คีย์เวิร์ดในช่องนี้ก็เปิดโหมด AI ได้ (ไม่ส่งไปแปล)
+  if (!ai.active && (await ai.isKeyword(text))) {
+    busy(true, "กำลังเปิดโหมด AI…");
+    const r = await ai.unlock(text);
+    busy(false);
+    box.value = "";
+    $("#asstResult").innerHTML = "";
+    if (r.ok) toast(`เปิดโหมด AI แล้ว · ${remainingText(ai.status)}`); else $("#asstError").textContent = r.message;
+    return;
+  }
+  if (asstMode === "command") await readCommand(text); else await readChat(text);
+}
+
+// ----- สั่งงาน -----
+async function readCommand(text) {
+  let parsed = null, fallback = "";
+  if (ai.active) {
+    busy(true, `${modelName(ai.model)} กำลังแปลข้อความ…`);
+    const r = await ai.ask("/api/route/command", { text, context: commandContext(state) });
+    busy(false);
+    if (r.ok) parsed = { ...r.data.command, notes: [], source: "ai", model: r.data.model, quota: r.data.quota };
+    else fallback = `AI แปลไม่สำเร็จ (${r.error}) ใช้การแปลแบบออฟไลน์แทน`;
+  }
+  if (!parsed) parsed = { ...parseCommandOffline(state, text), reply: "", suspicious: false, source: "offline" };
+  parsed.fallback = fallback;
+  showCommandPreview(parsed);
+}
+const kpiDiff = (label, b, a, fmt, better = "down") => {
+  const d = a - b;
+  const cls = Math.abs(d) < 0.05 ? "" : (d < 0) === (better === "down") ? "good-txt" : "bad-txt";
+  return `<tr><th class="left">${label}</th><td>${fmt(b)}</td><td>${fmt(a)}</td><td class="${cls}">${Math.abs(d) < 0.05 ? "–" : `${d > 0 ? "+" : "−"}${fmt(Math.abs(d))}`}</td></tr>`;
+};
+const KIND = { cancelled: "critical", unassigned: "warning", late: "critical", moved: "info", assigned: "good", restored: "good", new: "good", updated: "info", fixed: "good", shift: "info" };
+function showCommandPreview(parsed, opts = {}) {
+  const pv = parsed.actions.length ? previewCommand(state, parsed.actions, opts) : null;
+  pending = { kind: "command", parsed, preview: pv, snapshot: JSON.stringify(state) };
+  const src = parsed.source === "ai"
+    ? `<span class="ai-tag">แปลโดย ${esc(modelName(parsed.model))}${parsed.quota ? ` · ${esc(remainingText(parsed.quota))}` : ""}</span>`
+    : '<span class="ai-tag off">แปลแบบออฟไลน์</span>';
+  const parts = [`<div class="asst-src">${src}${parsed.fallback ? ` <span class="hint">${esc(parsed.fallback)}</span>` : ""}</div>`];
+  if (parsed.suspicious) parts.push(`<p class="warn-box">${ico("warning")} ข้อความมีส่วนที่พยายามสั่งนอกเหนือการจัดรถ ผู้ช่วยไม่ทำส่วนนั้น ตรวจรายการด้านล่างก่อนยืนยัน</p>`);
+  if (parsed.reply) parts.push(`<p>${esc(parsed.reply)}</p>`);
+  if (pv) {
+    parts.push(`<h3>สิ่งที่จะทำ</h3><ul class="act-list">${pv.results.map((r) => `<li class="${r.ok ? "" : "bad"}">${ico(r.ok ? "good" : "critical")}<span><b>${esc(r.text)}</b>${r.ok ? (r.message && r.message !== r.text ? `<small>${esc(r.message)}</small>` : "") : `<small class="bad-txt">ทำไม่ได้: ${esc(r.message)}</small>`}</span></li>`).join("")}</ul>`);
+  }
+  const unclear = [...(parsed.unclear ?? []), ...(parsed.notes ?? [])];
+  if (unclear.length) parts.push(`<p class="hint">${ico("info")} ${parsed.actions.length ? "ส่วนที่ไม่เข้าใจ/หมายเหตุ" : "ไม่เข้าใจข้อความนี้"}: ${unclear.map((u) => `"${esc(u)}"`).join(", ")}${parsed.source === "offline" ? " · ลองพิมพ์ให้มีเลขที่ออเดอร์หรือชื่อร้าน และ \"รถ + เลข\" หรือเปิดโหมด AI" : ""}</p>`);
+  if (pv?.okCount) {
+    const d = pv.diff;
+    parts.push(`<label class="check"><input type="checkbox" id="asstReopt" ${pv.reoptimized || (opts.reoptimize ?? needsReoptimize(parsed.actions)) ? "checked" : ""}> จัดเส้นทางใหม่ทั้งหมดหลังแก้ ${W.simOn(state) ? "(จุดที่รถไปถึงแล้วอยู่ที่เดิม)" : ""}<span class="hint"> · ไม่เลือก = แก้เฉพาะจุดที่เกี่ยว</span></label>`);
+    if (pv.note) parts.push(`<p class="bad-txt">${esc(pv.note)}</p>`);
+    if (d.before && d.after) {
+      parts.push(`<div class="table-wrap"><table class="diff-kpi"><thead><tr><th class="left">ภาพรวม</th><th>ตอนนี้</th><th>หลังแก้</th><th>ต่าง</th></tr></thead><tbody>
+        ${kpiDiff("ระยะทาง (กม.)", d.before.km, d.after.km, km)}
+        ${kpiDiff("ต้นทุน (บาท)", d.before.cost, d.after.cost, baht)}
+        ${kpiDiff("จุดที่สาย", d.before.lateStops, d.after.lateStops, (x) => String(Math.round(x)))}
+        ${kpiDiff("ยังไม่ได้ลงรถ", d.before.unassigned, d.after.unassigned, (x) => String(Math.round(x)))}
+        ${kpiDiff("รถที่ใช้ (คัน)", d.before.vehiclesUsed, d.after.vehiclesUsed, (x) => String(Math.round(x)))}
+      </tbody></table></div>`);
+    }
+    const row = (c) => `<li>${ico(KIND[c.kind])}<span><b>${esc(c.id)}</b> ${esc(c.shop)}<small>${esc(c.text)}</small></span></li>`;
+    const head = d.changes.slice(0, 10), rest = d.changes.slice(10);
+    parts.push(`<h3>ออเดอร์ที่เปลี่ยน ${d.changes.length ? `(${d.changes.length})` : ""}</h3>${d.changes.length ? `<ul class="act-list">${head.map(row).join("")}</ul>${rest.length ? `<details><summary>ดูอีก ${rest.length} รายการ</summary><ul class="act-list">${rest.map(row).join("")}</ul></details>` : ""}` : '<p class="hint">ไม่มีออเดอร์ที่เปลี่ยนรถหรือเวลาถึงมาก</p>'}${d.minor ? `<p class="hint">และอีก ${d.minor} จุดเวลาถึงเลื่อนไม่เกิน 20 นาที</p>` : ""}`);
+  }
+  $("#asstResult").innerHTML = parts.join("");
+  $("#asstApply").disabled = !pv?.okCount;
+  $("#asstApply").textContent = pv?.okCount ? `ยืนยัน ${pv.okCount} คำสั่ง` : "ยืนยัน";
+}
+
+// ----- ออเดอร์จากแชท -----
+async function readChat(text) {
+  let cands = null, info = { source: "offline" }, fallback = "";
+  if (ai.active) {
+    busy(true, `${modelName(ai.model)} กำลังอ่านแชท…`);
+    const r = await ai.ask("/api/route/chat-orders", { text: maskContacts(text), customers: chatContext(state) });
+    busy(false);
+    if (r.ok) { cands = r.data.chat.orders; info = { source: "ai", model: r.data.model, quota: r.data.quota, suspicious: r.data.chat.suspicious }; }
+    else fallback = `AI อ่านไม่สำเร็จ (${r.error}) ใช้การอ่านแบบออฟไลน์แทน`;
+  }
+  if (!cands) cands = parseChatOffline(state, text);
+  const drafts = draftChatOrders(state, cands);
+  pending = { kind: "chat", drafts };
+  const src = info.source === "ai"
+    ? `<span class="ai-tag">อ่านโดย ${esc(modelName(info.model))}${info.quota ? ` · ${esc(remainingText(info.quota))}` : ""}</span>`
+    : '<span class="ai-tag off">อ่านแบบออฟไลน์</span>';
+  const ok = drafts.filter((d) => d.ok).length;
+  const rows = drafts.map((d, i) => {
+    const o = d.order;
+    const warn = [...d.warnings, d.error].filter(Boolean);
+    return `<tr class="${d.ok ? "" : "off"}">
+      <td>${d.ok ? `<input type="checkbox" data-pick="${i}" ${d.warnings.some((w) => /ซ้ำ|สั่งระบบ/.test(w)) ? "" : "checked"} aria-label="เพิ่มออเดอร์ของ ${esc(d.customerName)}">` : ico("critical")}</td>
+      <td class="left shop">${esc(d.customerName || "ไม่ทราบร้าน")}${d.customer ? `<small>${esc(state.customers.find((c) => c.id === d.customer)?.district ?? "")}</small>` : ""}</td>
+      <td class="left items">${o ? esc(itemsLabel(o.items)) : d.items?.length ? esc(itemsLabel(d.items)) : "–"}</td>
+      <td>${o ? `${num(o.kg)} กก.` : "–"}</td>
+      <td class="left">${o ? `${hh(o.open)}–${hh(o.close)}` : "–"}${o?.note ? `<small title="${esc(o.note)}">${esc(o.note.slice(0, 40))}${o.note.length > 40 ? "…" : ""}</small>` : ""}</td>
+      <td class="left wrap">${warn.map((w) => `<small class="${w === d.error ? "bad-txt" : ""}">${esc(w)}</small>`).join("")}</td>
+    </tr>`;
+  }).join("");
+  $("#asstResult").innerHTML = `<div class="asst-src">${src}${fallback ? ` <span class="hint">${esc(fallback)}</span>` : ""}</div>
+    ${info.suspicious ? `<p class="warn-box">${ico("warning")} แชทมีข้อความที่พยายามสั่งระบบ (เช่น ขอลัดคิว) ผู้ช่วยไม่ทำตาม ตรวจก่อนเพิ่ม</p>` : ""}
+    <p>${drafts.length ? `${ico(ok ? "good" : "warning")} พบ ${drafts.length} ร้าน · เพิ่มได้ ${ok} ออเดอร์${ok ? ' <button type="button" class="link" data-chat-all="1">เลือกทั้งหมด</button> <button type="button" class="link" data-chat-all="0">ไม่เลือก</button>' : ""}` : `${ico("warning")} ไม่พบชื่อร้านหรือสินค้าในข้อความ`}</p>
+    ${drafts.length ? `<div class="table-wrap"><table class="orders-table compact chat-table"><thead><tr><th><span class="sr-only">เลือก</span></th><th class="left">ร้าน</th><th class="left">สินค้า</th><th>น้ำหนัก</th><th class="left">ช่วงรับของ</th><th class="left">ตรวจ</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+    <p class="hint">ร้านที่มีออเดอร์อยู่แล้วหรือมีข้อความคล้ายสั่งระบบจะไม่ถูกเลือกไว้ก่อน · เพิ่มแล้วระบบใส่รถที่แนะนำให้ แก้ไขต่อได้ที่หน้าออเดอร์</p>`;
+  updateChatApply();
+}
+function updateChatApply() {
+  const n = $$("#asstResult input[data-pick]:checked").length;
+  $("#asstApply").disabled = !n;
+  $("#asstApply").textContent = n ? `เพิ่ม ${n} ออเดอร์` : "ยืนยัน";
+}
+
+// ----- ยืนยัน -----
+function applyAssistant() {
+  if (!pending) return;
+  if (pending.kind === "command") {
+    // ข้อมูลเปลี่ยนระหว่างดูผล (เช่น แก้จากแท็บอื่น) ให้คำนวณใหม่ก่อน
+    if (pending.snapshot !== JSON.stringify(state)) {
+      showCommandPreview(pending.parsed, { reoptimize: $("#asstReopt")?.checked });
+      $("#asstError").textContent = "ข้อมูลเปลี่ยนระหว่างนั้น คำนวณผลใหม่แล้ว ตรวจอีกครั้งก่อนยืนยัน";
+      return;
+    }
+    const pv = pending.preview;
+    state = pv.next;
+    save();
+    $("#asstDialog").close();
+    $("#cmdText").value = "";
+    const d = pv.diff;
+    toast(`ทำ ${pv.okCount} คำสั่งแล้ว${d.after ? ` · จุดสาย ${d.after.lateStops} · ระยะทาง ${km(d.after.km)} กม.` : ""}${d.after?.unassigned ? ` · ยังไม่ได้ลงรถ ${d.after.unassigned}` : ""}`);
+    render();
+    return;
+  }
+  const picks = $$("#asstResult input[data-pick]:checked").map((x) => pending.drafts[Number(x.dataset.pick)]).filter((d) => d?.ok);
+  const added = [], placed = [], errors = [];
+  for (const d of picks) {
+    try {
+      const o = W.saveOrder(state, d.input, { source: "chat" });
+      added.push(o.id);
+      if (state.plan && W.autoPlace(state, o.id)) placed.push(o.id);
+    } catch (err) { errors.push(`${d.customerName}: ${err.message}`); }
+  }
+  save();
+  if (errors.length && !added.length) { $("#asstError").textContent = errors.join(" · "); return; }
+  $("#asstDialog").close();
+  $("#chatText").value = "";
+  toast(`เพิ่ม ${added.length} ออเดอร์จากแชทแล้ว (${added.join(", ")})${state.plan ? ` · ลงรถแล้ว ${placed.length}` : ""}${errors.length ? ` · เพิ่มไม่ได้ ${errors.length}` : ""}`);
+  render();
+}
+
+// ----- ป้ายโหมด AI -----
+function openAiDialog() {
+  const on = ai.active;
+  $("#aiOff").hidden = on; $("#aiOn").hidden = !on;
+  $("#btnAiOn").hidden = on; $("#btnAiOff").hidden = !on;
+  $("#aiOnText").textContent = on ? `เปิดอยู่: ${modelName(ai.model)}${ai.status ? ` · ${remainingText(ai.status)}` : ""}` : "";
+  $("#aiError").textContent = "";
+  $("#aiKeyword").value = "";
+  $("#aiDialog").showModal();
+}
+$("#aiPill").addEventListener("click", openAiDialog);
+$("#aiForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const v = e.submitter?.value ?? "on";
+  if (v === "close") { $("#aiDialog").close(); return; }
+  if (v === "off") { ai.lock(); $("#aiDialog").close(); toast("กลับเป็นโหมดออฟไลน์แล้ว"); return; }
+  const text = $("#aiKeyword").value.trim();
+  if (!text || !(await ai.isKeyword(text))) { $("#aiError").textContent = "คีย์เวิร์ดไม่ถูกต้อง"; return; }
+  const btn = $("#btnAiOn");
+  btn.disabled = true; btn.textContent = "กำลังเชื่อมต่อ…";
+  const r = await ai.unlock(text);
+  btn.disabled = false; btn.textContent = "เปิดโหมด AI";
+  if (!r.ok) { $("#aiError").textContent = r.message; return; }
+  $("#aiDialog").close();
+  toast(`เปิดโหมด AI แล้ว · ${remainingText(ai.status)}`);
+});
+updateAiUi();
+ai.checkStatus();
+
 // ---------- ปุ่มคำสั่ง ----------
 function runOptimize() {
   const locked = Object.keys(state.plan?.locked ?? {}).filter((id) => vehicleOf(id)?.active);
@@ -833,6 +1097,8 @@ document.addEventListener("click", (e) => {
   if (a === "unlock-all") act(() => { if (state.plan) state.plan.locked = {}; }, "ปลดล็อกทุกคันแล้ว");
   if (a === "add-order") openOrderForm();
   if (a === "import-csv") openCsv();
+  if (a === "assistant") openAssistant("command");
+  if (a === "chat-orders") openAssistant("chat");
   if (a === "print") printSheets(b.dataset.vehicle || null);
   if (a === "sim-start") act(() => W.startSim(state), (s) => `เริ่มจำลองที่ ${hh(s.now)} กด "เล่น" หรือเดินเวลาทีละช่วง`);
   if (a === "sim-step") act(() => W.advanceClock(state, Number(b.dataset.min)));
