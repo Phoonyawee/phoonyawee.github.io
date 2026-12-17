@@ -158,6 +158,32 @@ button { font: inherit; color: var(--text-primary); }
 .replay-bar .hold-name { display: grid; line-height: 1.35; max-width: 340px; }
 .replaying .tray-card { opacity: .55; pointer-events: none; }
 
+/* บทสอน / คำแนะนำกติกาใหม่ */
+.coach { position: absolute; top: 50px; left: 50%; transform: translateX(-50%); width: min(460px, calc(100% - 20px)); padding: 12px 14px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--accent); box-shadow: 0 6px 20px rgb(0 0 0 / .14); display: grid; gap: 8px; z-index: 2; }
+.coach p { white-space: pre-line; font-size: 14px; }
+.coach .row { justify-content: end; }
+
+/* เลือกด่าน */
+.dlg .sec { font-size: 14px; font-weight: 700; margin: 18px 0 2px; }
+.dlg .sec:first-of-type { margin-top: 4px; }
+.level-list + .sec { margin-top: 18px; }
+.random-row { margin-top: 10px; }
+.random-row .btn { flex: 1; }
+.code-form { margin-top: 14px; display: grid; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.code-form input { flex: 1; min-width: 0; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-1); color: var(--text-primary); }
+.code-form .row { flex-wrap: nowrap; }
+.hint.err { color: var(--critical); min-height: 1em; }
+.dlg { max-height: calc(100dvh - 32px); overflow: auto; }
+
+/* ตั้งค่า */
+.opt-row { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.opt-row input { width: 18px; height: 18px; margin-top: 3px; accent-color: var(--accent); flex: none; }
+.opt-row > span { display: grid; gap: 2px; }
+
+/* สีสำหรับผู้ที่แยกสียาก */
+body.cvd { --good: #0072b2; --critical: #d55e00; }
+@media (prefers-color-scheme: dark) { body.cvd { --good: #56b4e9; --critical: #e69f00; } }
+
 @media (max-width: 900px) {
   .top { padding: 10px 14px; }
   .layout { grid-template-columns: minmax(0, 1fr); height: auto; padding: 12px; gap: 12px; }

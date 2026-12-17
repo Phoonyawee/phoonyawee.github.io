@@ -1,8 +1,8 @@
-// Truck Loader: กติกาการวางกล่อง ด่าน คะแนน การบันทึก (เฟส 1) ของเหลว ของแตกง่าย จุดส่ง สมดุล และตัวช่วยจัด (เฟส 2)
+// Truck Loader: กติกาการวางกล่อง ด่าน คะแนน การบันทึก (เฟส 1) ของเหลว ของแตกง่าย จุดส่ง สมดุล ตัวช่วยจัด (เฟส 2) ด่านสุ่ม/ประจำวัน (เฟส 3)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as G from "../../../public/projects/truck-loader/lib/game.js";
-import { LEVELS, LEVEL_DEFS, buildLevel, partition, levelById, assignStops } from "../../../public/projects/truck-loader/lib/levels.js";
+import { LEVELS, LEVEL_DEFS, buildLevel, partition, levelById, assignStops, randomId, dailyId, bangkokDate, PRESETS } from "../../../public/projects/truck-loader/lib/levels.js";
 import { PRODUCTS, productFor, weightOf, sizeText } from "../../../public/projects/truck-loader/lib/catalog.js";
 import { solve, exact } from "../../../public/projects/truck-loader/lib/solver.js";
 
@@ -247,4 +247,35 @@ test("ตัวช่วยจัด: ผลทุกขั้นวางตา
   assert.equal(solve(LEVELS[0]).method, "exact");
   assert.equal(solve(LEVELS[0]).score.stars, 3);
   assert.equal(exact(LEVELS[4], { budget: 50 }), null, "เกินงบที่ให้ค้นหา = ไม่เจอ");
+});
+
+test("ด่านสุ่มและด่านประจำวัน: รหัสเดิมได้ด่านเดิม มีวิธีจัดครบ และตรวจรหัสผิด", () => {
+  for (const p of ["1", "2", "3"]) {
+    for (const seed of [1, 42, 777, 99999]) {
+      const id = randomId(p, seed);
+      const l = levelById(id);
+      assert.equal(l.id, id);
+      assert.equal(l.kind, "random");
+      assert.match(l.name, new RegExp(`ด่านสุ่ม ${PRESETS[p].label} #${seed}`));
+      const [lo, hi] = PRESETS[p].boxes;
+      assert.ok(l.boxes.length >= lo && l.boxes.length <= hi, `${id}: ${l.boxes.length} กล่อง`);
+      assert.deepEqual(l.rules, { upright: 0, fragile: 0, stops: 0, ...PRESETS[p].rules });
+      const g = G.createGame(l);
+      for (const x of l.solution) G.place(g, x.id, x);
+      assert.equal(G.score(g).stars, 3, `${id} มีวิธีจัดครบและสมดุล`);
+    }
+  }
+  assert.equal(levelById("R2-42"), levelById("r2-42"), "ตัวพิมพ์ใหญ่และช่องว่างไม่มีผล");
+  assert.deepEqual(levelById(" r2-42 ").boxes, levelById("r2-42").boxes);
+  assert.notDeepEqual(levelById("r2-42").boxes, levelById("r2-43").boxes);
+  const d = levelById("d-2026-12-17");
+  assert.equal(d.kind, "daily");
+  assert.match(d.name, /^ด่านประจำวัน 17 ธ\.ค\. 69$/);
+  assert.notDeepEqual(d.solution, levelById("d-2026-12-18").solution);
+  for (const bad of ["r4-1", "r2-0", "r2-123456", "d-2026-02-30", "d-2026-13-01", "x", "", null, "6", "<b>"]) assert.equal(levelById(bad), null, String(bad));
+  assert.equal(levelById(2).id, 2);
+  // วันที่ตามเวลาไทย: 17:30 UTC = 00:30 วันถัดไปที่กรุงเทพฯ
+  assert.equal(bangkokDate(new Date("2026-12-17T17:30:00Z")), "2026-12-18");
+  assert.equal(dailyId("2026-12-18"), "d-2026-12-18");
+  assert.match(dailyId(), /^d-\d{4}-\d{2}-\d{2}$/);
 });

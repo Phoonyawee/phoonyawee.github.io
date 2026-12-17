@@ -1,7 +1,8 @@
 // Truck Loader: หน้าเกม (ภาพ 3 มิติด้วย Three.js และการควบคุม) กติกาทั้งหมดอยู่ใน lib/game.js
 import * as T from "three-lite";
 import { PRODUCTS, sizeText, weightOf } from "./lib/catalog.js";
-import { LEVELS, levelById } from "./lib/levels.js";
+import { LEVELS, levelById, dailyId, randomId, MAX_SEED, PRESETS } from "./lib/levels.js";
+import { sfx, setSound } from "./sound.js";
 import * as G from "./lib/game.js";
 import { solve } from "./lib/solver.js";
 
@@ -12,7 +13,12 @@ const css = (name) => getComputedStyle(document.documentElement).getPropertyValu
 
 // สีกล่องตามสินค้า (ใช้คู่กับตัวอักษรย่อและชื่อบนกล่องเสมอ)
 const BOX_COLORS = ["#4a8fe0", "#f08a4b", "#2fb594", "#f0b429", "#e98bb5", "#a87452", "#8f7ee0", "#ebe6da", "#8a94a6"];
-const colorOf = (product) => BOX_COLORS[(PRODUCTS[product].color - 1) % BOX_COLORS.length];
+// ชุดสีสำหรับผู้ที่แยกสียาก (Okabe-Ito) และสี "วางได้/วางไม่ได้" เป็นน้ำเงิน/ส้มแทนเขียว/แดง
+const CVD_COLORS = ["#56b4e9", "#e69f00", "#009e73", "#f0e442", "#cc79a7", "#d55e00", "#0072b2", "#ebe6da", "#8a94a6"];
+const cvd = () => !!store.settings.cvd;
+const colorOf = (product) => (cvd() ? CVD_COLORS : BOX_COLORS)[(PRODUCTS[product].color - 1) % BOX_COLORS.length];
+const okHex = () => (cvd() ? 0x0072b2 : 0x0aac23);
+const badHex = () => (cvd() ? 0xe69f00 : 0xdc3c3d);
 const inkOf = (hex) => {
   const n = parseInt(hex.slice(1), 16), [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.3 ? "#17181a" : "#ffffff";
@@ -21,11 +27,20 @@ const inkOf = (hex) => {
 // ---------- เก็บความคืบหน้า ----------
 const KEY = "truck-loader:v1";
 const store = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } })();
-store.games ??= {}; store.best ??= {};
+store.games ??= {}; store.best ??= {}; store.seenRules ??= {};
+store.settings = { sound: true, cvd: false, ...store.settings };
+store.tutorialDone ??= !!store.seenHelp; // ผู้เล่นเดิมไม่ต้องเริ่มบทสอนใหม่
+setSound(store.settings.sound);
+document.body.classList.toggle("cvd", cvd());
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch { /* เต็มหรือปิดไว้ */ } };
-const unlocked = (id) => id === 1 || (store.best[id - 1]?.stars ?? 0) >= 1;
+// ด่านหลักปลดล็อกทีละด่าน ด่านสุ่ม/ประจำวันเล่นได้เสมอ
+const unlocked = (id) => typeof id !== "number" || id === 1 || (store.best[id - 1]?.stars ?? 0) >= 1;
+const titleOf = (l) => (l.kind ? l.name : `ด่าน ${l.id}: ${l.name}`);
 
-let level = levelById(store.current) ?? LEVELS[0];
+// เปิดด่านจากลิงก์ (?level=รหัสด่าน) ถ้ามี ไม่งั้นด่านล่าสุดที่เล่น
+const linked = new URLSearchParams(location.search).get("level");
+let level = levelById(linked) ?? levelById(store.current) ?? LEVELS[0];
+const linkNote = linked && (!levelById(linked) ? "รหัสด่านในลิงก์ไม่ถูกต้อง เปิดด่านล่าสุดแทน" : !unlocked(level.id) ? "ด่านในลิงก์ยังล็อกอยู่ เล่นด่านก่อนหน้าให้ได้ 1 ดาวก่อน" : "");
 if (!unlocked(level.id)) level = LEVELS[0];
 let game = G.restore(level, store.games[level.id]);
 let held = null; // { id, dims, x, z, check }
@@ -62,6 +77,7 @@ if (renderer) {
   controls.enableDamping = false;
   controls.maxPolarAngle = Math.PI * 0.49;
   controls.addEventListener("change", requestRender);
+  controls.addEventListener("start", () => coachEvent("camera"));
 }
 scene.add(new T.HemisphereLight(0xffffff, 0x8a8f99, 1.6));
 const sun = new T.DirectionalLight(0xffffff, 1.6);
@@ -255,8 +271,8 @@ function buildGhost() {
   const [dx, dy, dz] = held.dims;
   const geo = new T.BoxGeometry(dx - GAP, dy - GAP, dz - GAP);
   ghostBox = new T.Mesh(geo, new T.MeshStandardMaterial({ color: colorOf(boxById(held.id).product), transparent: true, opacity: 0.55, depthWrite: false }));
-  ghostEdges = new T.LineSegments(new T.EdgesGeometry(geo), new T.LineBasicMaterial({ color: 0x0aac23 }));
-  ghostFoot = new T.Mesh(new T.PlaneGeometry(dx, dz), new T.MeshBasicMaterial({ color: 0x0aac23, transparent: true, opacity: 0.25, depthWrite: false }));
+  ghostEdges = new T.LineSegments(new T.EdgesGeometry(geo), new T.LineBasicMaterial({ color: okHex() }));
+  ghostFoot = new T.Mesh(new T.PlaneGeometry(dx, dz), new T.MeshBasicMaterial({ color: okHex(), transparent: true, opacity: 0.25, depthWrite: false }));
   ghostFoot.rotation.x = -Math.PI / 2;
   ghost.add(ghostBox, ghostEdges, ghostFoot);
   updateGhost();
@@ -266,7 +282,7 @@ function updateGhost() {
   const [dx, dy, dz] = held.dims;
   held.check = G.check(game, held.id, held);
   const ok = held.check.ok, y = held.check.y;
-  const c = ok ? 0x0aac23 : 0xdc3c3d;
+  const c = ok ? okHex() : badHex();
   ghostEdges.material.color.setHex(c);
   ghostFoot.material.color.setHex(c);
   const lift = ok ? 0 : 0.15;
@@ -290,7 +306,7 @@ function setCamera(kind = "angle") {
   const r = Math.max(L, W, H * 1.6) * 1.55 * Math.max(1, 1.25 / Math.max(camera.aspect, 0.3));
   const pos = {
     angle: [L * 0.55 + r * 0.55, H * 1.1 + r * 0.55, W * 0.5 + r * 0.6],
-    top: [0.01, r * 1.25, 0.01],
+    top: [0.5, r * 1.35, 0], // หัวรถอยู่ด้านบนของจอ ตรงกับแผนผังน้ำหนัก
     door: [L / 2 + r * 0.95, H * 0.9 + r * 0.3, 0],
   }[kind];
   camera.position.set(...pos);
@@ -302,7 +318,7 @@ function setCamera(kind = "angle") {
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-cam]");
-  if (b) setCamera(b.dataset.cam);
+  if (b) { setCamera(b.dataset.cam); coachEvent("camera"); }
 });
 
 // ---------- ชี้และวาง ----------
@@ -337,6 +353,7 @@ function aimAt(cell) {
   if (c.x === held.x && c.z === held.z) return;
   Object.assign(held, c);
   updateGhost();
+  coachEvent("aim");
 }
 
 let down = null;
@@ -375,6 +392,7 @@ function hold(id, dims = null) {
   renderHold();
   renderTray();
   stage.focus({ preventScroll: true });
+  coachEvent("hold");
 }
 function release() {
   held = null;
@@ -385,8 +403,10 @@ function release() {
 }
 function turn(fn) {
   if (!held) return;
-  if (fn === G.tip && boxById(held.id).up) { setStatus("ของเหลวต้องตั้งขึ้น ห้ามพลิกตะแคง (หมุนได้)", "bad"); return; }
+  if (fn === G.tip && boxById(held.id).up) { sfx.bad(); setStatus("ของเหลวต้องตั้งขึ้น ห้ามพลิกตะแคง (หมุนได้)", "bad"); return; }
   held.dims = fn(held.dims);
+  sfx.turn();
+  coachEvent("rotate");
   Object.assign(held, G.clampPos(game, held.x, held.z, held.dims));
   buildGhost();
   renderHold();
@@ -394,9 +414,11 @@ function turn(fn) {
 function drop() {
   if (!held) return;
   const r = G.check(game, held.id, held);
-  if (!r.ok) { setStatus(`วางตรงนี้ไม่ได้: ${r.reason}`, "bad"); return; }
+  if (!r.ok) { sfx.bad(); setStatus(`วางตรงนี้ไม่ได้: ${r.reason}`, "bad"); return; }
   const id = held.id;
   G.place(game, id, held);
+  sfx.place();
+  coachEvent("drop");
   held = null;
   buildGhost();
   syncMeshes(id);
@@ -409,6 +431,7 @@ function drop() {
 function pickUp(id) {
   try {
     const p = G.remove(game, id);
+    sfx.pick();
     syncMeshes();
     afterChange();
     hold(id, p.dims);
@@ -416,6 +439,7 @@ function pickUp(id) {
     updateGhost();
     setStatus(`ยก ${id} ขึ้นมาแล้ว เลือกตำแหน่งใหม่ได้เลย`, "ok");
   } catch (err) {
+    sfx.bad();
     setStatus(err.message, "bad");
   }
 }
@@ -506,9 +530,12 @@ function renderBalance(s) {
   t.textContent = text;
   t.className = `bal-text ${s.kg ? (s.balanced ? "ok" : "bad") : ""}`;
 }
+let lastStars = 0;
 function afterChange() {
   store.games[level.id] = G.serialize(game);
   const s = renderScore();
+  if (s.stars > lastStars && !s.done) sfx.star();
+  lastStars = s.stars;
   const best = store.best[level.id];
   if (!best || s.stars > best.stars || (s.stars === best.stars && s.boxPct > best.boxPct)) store.best[level.id] = { stars: s.stars, boxPct: s.boxPct };
   save();
@@ -518,26 +545,45 @@ function afterChange() {
     $("#doneStars").textContent = "★".repeat(s.stars) + "☆".repeat(3 - s.stars);
     $("#doneStars").setAttribute("aria-label", `${s.stars} ดาว`);
     $("#doneText").textContent = s.stars === 3
-      ? `${level.name}: จัดครบ ${s.total} กล่อง ใช้พื้นที่ท้ายรถ ${s.fillPct}% และรถสมดุล`
-      : `${level.name}: ขึ้นรถครบแล้ว แต่น้ำหนักเอียงไปข้างหนึ่ง ${Math.round(Math.abs(s.side) * 100)}% ลองสลับกล่องหนักไปอีกฝั่งเพื่อรับ ★★★`;
-    const next = levelById(level.id + 1);
+      ? `${titleOf(level)}: จัดครบ ${s.total} กล่อง ใช้พื้นที่ท้ายรถ ${s.fillPct}% และรถสมดุล`
+      : `${titleOf(level)}: ขึ้นรถครบแล้ว แต่น้ำหนักเอียงไปข้างหนึ่ง ${Math.round(Math.abs(s.side) * 100)}% ลองสลับกล่องหนักไปอีกฝั่งเพื่อรับ ★★★`;
+    const next = nextLevel();
     $("#nextBtn").hidden = !next;
+    $("#nextBtn").textContent = level.kind === "random" ? "สุ่มด่านใหม่" : level.kind === "daily" ? "ลองด่านสุ่ม" : "ด่านถัดไป";
+    sfx.done();
     setTimeout(() => $("#doneDlg").showModal(), 350);
   }
 }
 
 // ---------- ด่าน ----------
+const newSeed = () => 1 + Math.floor(Math.random() * MAX_SEED);
+/** ด่านถัดไปหลังจบ: ด่านหลักไปด่านต่อไป ด่านสุ่มสุ่มใหม่ระดับเดิม ด่านประจำวันไปด่านสุ่มระดับกลาง */
+function nextLevel() {
+  if (level.kind === "random") return levelById(randomId(level.id[1], newSeed()));
+  if (level.kind === "daily") return levelById(randomId(2, newSeed()));
+  return levelById(level.id + 1);
+}
+/** เก็บความคืบหน้าของด่านสุ่ม/ประจำวันแค่ล่าสุดไม่กี่ด่าน ไม่ให้ที่เก็บในเบราว์เซอร์โตไม่หยุด */
+function prune() {
+  for (const [obj, keep] of [[store.games, 8], [store.best, 60]]) {
+    const gen = Object.keys(obj).filter((k) => !/^\d+$/.test(k));
+    gen.slice(0, Math.max(0, gen.length - keep)).forEach((k) => delete obj[k]);
+  }
+}
 function loadLevel(l) {
   level = l;
   store.current = l.id;
+  if (l.kind && store.games[l.id]) { const g = store.games[l.id]; delete store.games[l.id]; store.games[l.id] = g; } // ย้ายไปท้าย = ใช้ล่าสุด
+  prune();
   save();
+  history.replaceState(null, "", `?level=${encodeURIComponent(l.id)}`);
   if (replay) endReplay(false);
   clearMeshes();
   game = G.restore(l, store.games[l.id]);
   solved = null;
   held = null;
-  $("#levelLabel").textContent = `ด่าน ${l.id}: ${l.name}`;
-  $("#levelIntro").textContent = `${l.intro} · ท้ายรถ ${sizeText([l.bay.L, l.bay.W, l.bay.H])} ซม. (ยาว×กว้าง×สูง)`;
+  $("#levelLabel").textContent = titleOf(l);
+  $("#levelIntro").textContent = `${l.intro} · ท้ายรถ ${sizeText([l.bay.L, l.bay.W, l.bay.H])} ซม. (ยาว×กว้าง×สูง)${l.kind ? ` · รหัสด่าน ${l.id}` : ""}`;
   buildTruck();
   buildGhost();
   syncMeshes();
@@ -546,6 +592,8 @@ function loadLevel(l) {
   renderTray();
   setCamera("angle");
   release();
+  lastStars = G.score(game).stars;
+  ruleTips();
 }
 const rulesText = (l) => ["กติกา: ไม่ล้น ไม่เกินหลังคา มีของรองรับ", l.rules.upright && "ของเหลวตั้งขึ้น", l.rules.fragile && "ของแตกง่ายห้ามทับ", l.rules.stops && `${l.rules.stops} จุดส่ง`].filter(Boolean).join(" · ");
 function renderLevels() {
@@ -559,12 +607,29 @@ function renderLevels() {
       ${open ? `<span class="meta">${esc(rulesText(l))}</span>` : ""}
     </button></li>`;
   }).join("");
+  const d = levelById(dailyId()), db = store.best[d.id];
+  $("#dailyList").innerHTML = `<li><button type="button" data-level="${d.id}" aria-current="${d.id === level.id}">
+      <b>${esc(d.name)}</b>
+      <span class="st" aria-label="${db?.stars ?? 0} ดาว">${starsHtml(db?.stars ?? 0)}</span>
+      <span class="meta">${d.boxes.length} กล่อง · ท้ายรถ ${sizeText([d.bay.L, d.bay.W, d.bay.H])} ซม.${db ? ` · ดีสุด ${db.boxPct}%` : ""}</span>
+      <span class="meta">${esc(rulesText(d))}</span>
+    </button></li>`;
+  $("#codeError").textContent = "";
 }
-$("#levelList").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-level]");
+$("#levelDlg").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-level], [data-random]");
   if (!b || b.disabled) return;
   $("#levelDlg").close();
-  loadLevel(levelById(b.dataset.level));
+  loadLevel(levelById(b.dataset.level ?? randomId(b.dataset.random, newSeed())));
+});
+$("#codeForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const l = levelById($("#codeInput").value);
+  const err = !l ? "รหัสด่านไม่ถูกต้อง ตัวอย่าง: r2-4821, d-2026-12-17 หรือเลขด่าน 1-5" : !unlocked(l.id) ? "ด่านนี้ยังล็อกอยู่" : "";
+  $("#codeError").textContent = err;
+  if (err) return;
+  $("#levelDlg").close();
+  loadLevel(l);
 });
 
 // ---------- ปุ่มและคีย์บอร์ด ----------
@@ -583,6 +648,7 @@ document.addEventListener("click", (e) => {
   if (a === "undo") {
     const h = G.undo(game);
     if (!h) return;
+    sfx.undo();
     if (held?.id === h.id) { held = null; buildGhost(); }
     syncMeshes();
     afterChange();
@@ -603,8 +669,17 @@ document.addEventListener("click", (e) => {
   if (a === "rp-exit") endReplay();
   if (a === "next") {
     $("#doneDlg").close();
-    const n = levelById(level.id + 1);
+    const n = nextLevel();
     if (n) loadLevel(n);
+  }
+  if (a === "share") share();
+  if (a === "settings") openSettings();
+  if (a === "coach-ok" || a === "coach-skip") endCoach();
+  if (a === "tutorial") {
+    $("#settingsDlg").close();
+    delete store.games[1];
+    loadLevel(LEVELS[0]);
+    startTutorial();
   }
 });
 document.addEventListener("keydown", (e) => {
@@ -668,6 +743,7 @@ function stepReplay(dir) {
   if (dir > 0 && replay.i < replay.steps.length) {
     const s = replay.steps[replay.i++];
     G.place(game, s.id, s);
+    sfx.place();
     syncMeshes(s.id);
   } else if (dir < 0 && replay.i > 0) {
     G.undo(game);
@@ -714,8 +790,109 @@ function endReplay(redraw = true) {
   release();
 }
 
+// ---------- บทสอนและคำแนะนำกติกาใหม่ ----------
+// แถบคำแนะนำบนภาพ 3 มิติ เลื่อนขั้นเองเมื่อผู้เล่นทำตาม (ทำข้ามขั้นได้)
+const TUTORIAL = [
+  { on: "hold", text: "บทสอน 1/5 · เลือกกล่องจากรายการ \"กล่องที่รอขึ้นรถ\"" },
+  { on: "aim", text: "บทสอน 2/5 · เลื่อนเงากล่อง: ชี้เมาส์หรือแตะบนท้ายรถ (หรือกดลูกศร) กรอบสีเขียว = วางได้" },
+  { on: "rotate", text: "บทสอน 3/5 · ลองหมุนกล่อง: กดปุ่ม \"หมุน\" หรือปุ่ม R" },
+  { on: "drop", text: "บทสอน 4/5 · วางกล่อง: คลิก หรือกดปุ่ม \"วาง\" / Enter (จอสัมผัส: แตะเพื่อเล็ง แล้วกด \"วาง\")" },
+  { on: "camera", text: "บทสอน 5/5 · ลากบนภาพเพื่อหมุนมุมกล้อง หรือกดปุ่ม \"มองจากบน\"" },
+  { on: "ok", text: "เยี่ยมเลย! จัดให้ครบทุกกล่องเพื่อรับ ★★★ วางผิดกด \"ย้อนกลับ\" หรือ Z ได้เสมอ" },
+];
+const RULE_TIPS = {
+  balance: "สมดุล: ดูแผนผังน้ำหนักในแผงความคืบหน้า ดาวที่ 3 ต้องขึ้นรถครบและเอียงซ้าย-ขวาไม่เกิน 10%",
+  upright: "กติกาใหม่ · ป้าย ↑ ตั้งขึ้น = ของเหลว หมุนได้แต่ห้ามพลิกตะแคง",
+  fragile: "กติกาใหม่ · แถบแดง ! แตกง่าย = ห้ามวางอะไรทับ เก็บไว้ชั้นบนสุด",
+  stops: "กติกาใหม่ · เลขในวงกลมคือจุดส่ง จุด 1 ลงก่อน ห้ามมีกล่องจุดหลังกว่าทับหรือขวางทางประตูท้าย จึงควรขึ้นรถกล่องจุดหลังก่อน (ชิดหัวรถ)",
+};
+let coach = null; // { steps, i, done:Set, tutorial }
+function showCoach(steps, tutorial = false) {
+  coach = { steps, i: 0, done: new Set(), tutorial };
+  renderCoach();
+}
+function renderCoach() {
+  $("#coach").hidden = !coach;
+  if (!coach) return;
+  const step = coach.steps[coach.i];
+  $("#coachText").textContent = step.text;
+  $("#coachOk").hidden = step.on !== "ok";
+  $("#coachSkip").hidden = !coach.tutorial || step.on === "ok";
+}
+function coachEvent(ev) {
+  if (!coach) return;
+  coach.done.add(ev);
+  const before = coach.i;
+  while (coach.i < coach.steps.length && coach.done.has(coach.steps[coach.i].on)) coach.i++;
+  if (coach.i >= coach.steps.length) endCoach();
+  else if (coach.i !== before) renderCoach();
+}
+function endCoach() {
+  const tutorial = coach?.tutorial;
+  if (tutorial) { store.tutorialDone = true; store.seenHelp = true; save(); }
+  coach = null;
+  renderCoach();
+  if (tutorial) ruleTips();
+}
+function startTutorial() { showCoach(TUTORIAL, true); }
+/** ครั้งแรกที่เจอกติกาใหม่ แสดงคำอธิบายสั้นๆ ครั้งเดียว */
+function ruleTips() {
+  if (coach?.tutorial || !store.tutorialDone) return;
+  const fresh = ["balance", "upright", "fragile", "stops"].filter((r) => !store.seenRules[r] && (r === "balance" ? level.id !== 1 : level.rules[r]));
+  if (!fresh.length) { coach = null; renderCoach(); return; }
+  fresh.forEach((r) => { store.seenRules[r] = true; });
+  save();
+  showCoach([{ on: "ok", text: fresh.map((r) => RULE_TIPS[r]).join("\n") }]);
+}
+
+// ---------- แชร์ผล ----------
+async function share() {
+  const s = G.score(game);
+  const url = `${location.origin}${location.pathname}?level=${encodeURIComponent(level.id)}`;
+  const text = `Truck Loader · ${titleOf(level)}\n${"★".repeat(s.stars)}${"☆".repeat(3 - s.stars)} ขึ้นรถ ${s.loaded}/${s.total} กล่อง (${s.boxPct}%) · สมดุล ${s.balanced ? "✓" : "✗"}\nลองจัดรถคันเดียวกัน:`;
+  try {
+    if (navigator.share) { await navigator.share({ title: "Truck Loader", text, url }); return; }
+  } catch (err) {
+    if (err.name === "AbortError") return;
+  }
+  try {
+    await navigator.clipboard.writeText(`${text} ${url}`);
+    toast("คัดลอกผลและลิงก์แล้ว วางในแชทได้เลย");
+  } catch {
+    prompt("คัดลอกข้อความนี้ไปแชร์", `${text} ${url}`);
+  }
+}
+
+// ---------- ตั้งค่า ----------
+function openSettings() {
+  $("#optSound").checked = store.settings.sound;
+  $("#optCvd").checked = store.settings.cvd;
+  $("#settingsDlg").showModal();
+}
+$("#optSound").addEventListener("change", (e) => {
+  store.settings.sound = e.target.checked;
+  setSound(e.target.checked);
+  save();
+  sfx.pick();
+});
+$("#optCvd").addEventListener("change", (e) => {
+  store.settings.cvd = e.target.checked;
+  document.body.classList.toggle("cvd", cvd());
+  save();
+  clearMeshes();
+  syncMeshes();
+  buildGhost();
+  renderTray();
+  renderHold();
+  renderScore();
+});
+
 // เริ่มต้น: รอฟอนต์ไทยก่อนวาดป้ายบนกล่อง
 await document.fonts.load('600 20px "Noto Sans Thai"', "ไข่").catch(() => {});
 loadLevel(level);
 resize();
-if (!store.seenHelp) { store.seenHelp = true; save(); $("#helpDlg").showModal(); }
+if (linkNote) toast(linkNote);
+if (!store.tutorialDone) {
+  if (level.id === 1) startTutorial();
+  else { store.seenHelp = store.tutorialDone = true; save(); $("#helpDlg").showModal(); }
+}

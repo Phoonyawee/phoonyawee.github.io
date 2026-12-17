@@ -21,6 +21,7 @@
   <div class="top-actions">
     <button type="button" class="btn ghost" data-action="levels">เลือกด่าน</button>
     <button type="button" class="btn ghost" data-action="help">วิธีเล่น</button>
+    <button type="button" class="btn ghost" data-action="settings">ตั้งค่า</button>
   </div>
 </header>
 
@@ -31,6 +32,13 @@
       <button type="button" class="chip" data-cam="angle">มุมเฉียง</button>
       <button type="button" class="chip" data-cam="top">มองจากบน</button>
       <button type="button" class="chip" data-cam="door">มองจากท้ายรถ</button>
+    </div>
+    <div class="coach" id="coach" role="status" hidden>
+      <p id="coachText"></p>
+      <div class="row">
+        <button type="button" class="btn ghost small" data-action="coach-skip" id="coachSkip">ข้ามบทสอน</button>
+        <button type="button" class="btn small" data-action="coach-ok" id="coachOk" hidden>เข้าใจแล้ว</button>
+      </div>
     </div>
     <div class="hold-bar" id="holdBar" hidden>
       <span class="hold-name" id="holdName"></span>
@@ -87,8 +95,24 @@
 
 <dialog id="levelDlg" class="dlg" aria-labelledby="levelDlgTitle">
   <div class="dlg-head"><h2 id="levelDlgTitle">เลือกด่าน</h2><button type="button" class="x" data-close aria-label="ปิด">×</button></div>
+  <h3 class="sec">ด่านหลัก</h3>
   <p class="hint">ได้อย่างน้อย 1 ดาว จะปลดล็อกด่านถัดไป</p>
   <ol class="level-list" id="levelList"></ol>
+  <h3 class="sec">ด่านประจำวัน</h3>
+  <p class="hint">ทุกคนได้ด่านเดียวกัน เปลี่ยนใหม่ทุกเที่ยงคืน (เวลาไทย)</p>
+  <ul class="level-list" id="dailyList"></ul>
+  <h3 class="sec">ด่านสุ่ม</h3>
+  <p class="hint">สุ่มด่านใหม่ได้ไม่จำกัด ทุกด่านมีวิธีจัดให้ครบ</p>
+  <div class="row random-row">
+    <button type="button" class="btn ghost" data-random="1">ง่าย</button>
+    <button type="button" class="btn ghost" data-random="2">กลาง</button>
+    <button type="button" class="btn ghost" data-random="3">ยาก</button>
+  </div>
+  <form class="code-form" id="codeForm">
+    <label for="codeInput">เปิดด้วยรหัสด่าน</label>
+    <div class="row"><input id="codeInput" placeholder="เช่น r2-4821" autocomplete="off" spellcheck="false" enterkeyhint="go"><button type="submit" class="btn ghost">เปิด</button></div>
+    <p class="hint err" id="codeError" role="alert"></p>
+  </form>
 </dialog>
 
 <dialog id="helpDlg" class="dlg" aria-labelledby="helpTitle">
@@ -108,6 +132,8 @@
     <li><b>สมดุล</b> น้ำหนักซ้าย-ขวาต้องเอียงไม่เกิน 10% ดูได้จากแผนผังน้ำหนักในแผงความคืบหน้า</li>
   </ul>
   <p><b>ดาว</b> ★ ขึ้นรถได้ 75% ของปริมาตรกล่อง · ★★ 90% · ★★★ ครบทุกกล่องและรถสมดุล (ทุกด่านมีวิธีจัดให้ครบ)</p>
+  <p><b>ด่านประจำวันและด่านสุ่ม</b> อยู่ในปุ่ม "เลือกด่าน" จบแล้วกด "แชร์ผล" ส่งลิงก์ให้เพื่อนเล่นด่านเดียวกันได้</p>
+  <p><b>ตั้งค่า</b> เปิด/ปิดเสียง, สีสำหรับผู้ที่แยกสียาก, และเริ่มบทสอนใหม่</p>
   <p><b>ตัวช่วยจัดของ</b> ให้ระบบลองจัดให้ดูเป็นขั้นๆ หรือดูเฉลย ระหว่างดู ของที่คุณจัดไว้ไม่หาย</p>
   <div class="row end"><button type="button" class="btn" data-close>เริ่มเล่น</button></div>
 </dialog>
@@ -118,6 +144,7 @@
   <p id="doneText"></p>
   <div class="row end">
     <button type="button" class="btn ghost" data-close>ดูท้ายรถ</button>
+    <button type="button" class="btn ghost" data-action="share">แชร์ผล</button>
     <button type="button" class="btn" data-action="next" id="nextBtn">ด่านถัดไป</button>
   </div>
 </dialog>
@@ -130,6 +157,16 @@
     <button type="button" class="opt" data-action="answer"><b>ดูเฉลย</b><span>วิธีที่ใส่ได้ครบทุกกล่อง (เก็บไว้ตอนสร้างด่าน)</span></button>
   </div>
   <p class="hint num" id="solveResult" role="status"></p>
+</dialog>
+
+<dialog id="settingsDlg" class="dlg" aria-labelledby="settingsTitle">
+  <div class="dlg-head"><h2 id="settingsTitle">ตั้งค่า</h2><button type="button" class="x" data-close aria-label="ปิด">×</button></div>
+  <label class="opt-row"><input type="checkbox" id="optSound"><span><b>เสียงประกอบ</b><span class="hint">เสียงตอนวาง หยิบ หมุน และจบด่าน</span></span></label>
+  <label class="opt-row"><input type="checkbox" id="optCvd"><span><b>สีสำหรับผู้ที่แยกสียาก</b><span class="hint">ใช้ชุดสีที่แยกได้แม้ตาบอดสี และแสดง "วางได้/วางไม่ได้" เป็นสีน้ำเงิน/ส้ม (ทุกกล่องมีตัวอักษรและป้ายกำกับอยู่แล้ว)</span></span></label>
+  <div class="row end">
+    <button type="button" class="btn ghost" data-action="tutorial">เริ่มบทสอนใหม่ (ด่าน 1 เริ่มใหม่)</button>
+    <button type="button" class="btn" data-close>เสร็จ</button>
+  </div>
 </dialog>
 
 <div class="toast" id="toast" role="status" hidden></div>

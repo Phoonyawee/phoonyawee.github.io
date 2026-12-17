@@ -1,8 +1,8 @@
 // ด่านของเกม: สร้างจากการ "หั่น" ท้ายรถเป็นกล่องแบบสุ่มที่กำหนดค่าตั้งต้นไว้ (ด่านเดิมได้กล่องเดิมทุกครั้ง)
 // เพราะหั่นจากพื้นที่จริง จึงมีวิธีจัดที่ใส่ได้ครบ 100% อย่างน้อยหนึ่งแบบเสมอ (เก็บไว้ใน solution ใช้ทดสอบ ไม่แสดงให้ผู้เล่น)
 // การหั่นแบบนี้ทำให้ทุกกล่องในเฉลยมีของรองรับเต็มฐาน จึงผ่านกติกาการวางของเกมด้วย
-import { productFor } from "./catalog.js";
-import { blocks } from "./game.js";
+import { productFor, weightOf } from "./catalog.js";
+import { blocks, MAX_TILT } from "./game.js";
 
 /** ตัวสุ่มที่กำหนดค่าตั้งต้นได้ (mulberry32) */
 export function rng(seed) {
@@ -111,4 +111,72 @@ export const LEVEL_DEFS = [
   { id: 5, name: "รถ 6 ล้อ 3 จุดส่ง", intro: "ด่านใหญ่สุด ครบทุกกติกา: ของเหลว ของแตกง่าย 3 จุดส่ง และต้องสมดุล", bay: { L: 18, W: 10, H: 8 }, seed: 32, minSide: 2, maxSide: 7, keep: 0.6, rules: { upright: 4, fragile: 3, stops: 3 } },
 ];
 export const LEVELS = LEVEL_DEFS.map(buildLevel);
-export const levelById = (id) => LEVELS.find((l) => l.id === Number(id)) ?? null;
+
+// ---------- ด่านสุ่มและด่านประจำวัน (เฟส 3) ----------
+// สร้างจากเลขสุ่มด้วยวิธีเดียวกับด่านหลัก จึงมีวิธีจัดครบ 100% เสมอ รหัสด่านเดียวกันได้ด่านเดิมทุกเครื่อง
+/** ระดับความยาก: ขนาดรถ ขนาดกล่อง กติกา และจำนวนกล่องที่ยอมรับ */
+export const PRESETS = {
+  1: { label: "ง่าย", bay: { L: 10, W: 6, H: 5 }, minSide: 2, maxSide: 5, keep: 0.7, rules: { upright: 2 }, boxes: [6, 12] },
+  2: { label: "กลาง", bay: { L: 12, W: 8, H: 6 }, minSide: 2, maxSide: 6, keep: 0.65, rules: { upright: 3, fragile: 2 }, boxes: [10, 18] },
+  3: { label: "ยาก", bay: { L: 16, W: 10, H: 7 }, minSide: 2, maxSide: 7, keep: 0.6, rules: { upright: 4, fragile: 3, stops: 3 }, boxes: [16, 30] },
+  daily: { label: "ประจำวัน", bay: { L: 14, W: 8, H: 7 }, minSide: 2, maxSide: 6, keep: 0.6, rules: { upright: 3, fragile: 2, stops: 2 }, boxes: [12, 24] },
+};
+export const MAX_SEED = 99999;
+
+/** สร้างด่านจากระดับและเลขสุ่ม: ลองเลขถัดไปเรื่อยๆ จนได้ด่านที่จำนวนกล่องพอดี แบ่งจุดส่งได้ และเฉลยสมดุล */
+export function generateLevel(preset, seed, { id, name, intro }) {
+  const p = PRESETS[preset];
+  for (let k = 0; k < 200; k++) {
+    try {
+      const l = buildLevel({ id, name, intro, bay: p.bay, seed: seed * 31 + k, minSide: p.minSide, maxSide: p.maxSide, keep: p.keep, rules: p.rules });
+      if (l.boxes.length < p.boxes[0] || l.boxes.length > p.boxes[1]) continue;
+      if (!solutionBalanced(l)) continue;
+      return l;
+    } catch { /* แบ่งจุดส่งไม่ได้ ลองเลขถัดไป */ }
+  }
+  throw new Error("สร้างด่านไม่สำเร็จ");
+}
+// เฉลยต้องสมดุลซ้าย-ขวา (คำนวณตรงนี้เพื่อไม่ให้ levels.js ต้องพึ่งการวางกล่องทั้งหมด)
+function solutionBalanced(l) {
+  let kg = 0, mz = 0;
+  for (const s of l.solution) {
+    const b = l.boxes.find((x) => x.id === s.id);
+    const w = weightOf(b);
+    kg += w; mz += w * (s.z + s.dims[2] / 2);
+  }
+  return Math.abs(mz / kg / l.bay.W - 0.5) <= MAX_TILT;
+}
+
+const TH_DATE = new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" });
+/** วันที่ตามเวลาประเทศไทย รูปแบบ YYYY-MM-DD */
+export const bangkokDate = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(d);
+/** รหัสด่าน: เลข = ด่านหลัก, r{ระดับ}-{เลขสุ่ม} = ด่านสุ่ม, d-YYYY-MM-DD = ด่านประจำวัน */
+export const dailyId = (date = bangkokDate()) => `d-${date}`;
+export const randomId = (preset, seed) => `r${preset}-${seed}`;
+const hash = (str) => [...str].reduce((h, c) => (Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0), 2166136261) % MAX_SEED;
+
+const cache = new Map();
+/** หาด่านจากรหัส (ด่านสุ่ม/ประจำวันสร้างใหม่ตามรหัส) คืน null ถ้ารหัสไม่ถูกต้อง */
+export function levelById(id) {
+  const key = String(id ?? "").trim().toLowerCase();
+  if (/^\d+$/.test(key)) return LEVELS.find((l) => l.id === Number(key)) ?? null;
+  if (cache.has(key)) return cache.get(key);
+  let level = null;
+  let m = key.match(/^r([123])-(\d{1,5})$/);
+  if (m && Number(m[2]) >= 1) {
+    const seed = Number(m[2]);
+    level = generateLevel(m[1], seed, { id: key, name: `ด่านสุ่ม ${PRESETS[m[1]].label} #${seed}`, intro: "ด่านสุ่ม มีวิธีจัดให้ครบเสมอ ส่งรหัสด่านให้เพื่อนเล่นด่านเดียวกันได้" });
+  }
+  m = key.match(/^d-(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    const date = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    if (!Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === key.slice(2)) {
+      level = generateLevel("daily", hash(key) + 1, { id: key, name: `ด่านประจำวัน ${TH_DATE.format(date)}`, intro: "ทุกคนได้ด่านเดียวกันในวันเดียวกัน เปลี่ยนด่านใหม่ทุกเที่ยงคืน (เวลาไทย)" });
+    }
+  }
+  if (level) {
+    level.kind = key.startsWith("d-") ? "daily" : "random";
+    cache.set(key, level);
+  }
+  return level;
+}
