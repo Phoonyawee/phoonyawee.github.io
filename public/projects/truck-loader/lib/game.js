@@ -2,11 +2,14 @@
 // ท้ายรถเป็นตาราง 3 มิติ: x = ความยาว (0 = ฝั่งหัวรถ, L = ประตูท้าย), y = ความสูง, z = ความกว้าง
 // กล่องวางแบบ "หย่อนจากด้านบน": เลือกตำแหน่ง x,z แล้วกล่องจะลงไปอยู่บนของที่สูงที่สุดใต้กล่อง
 // ไม่มีระบบฟิสิกส์จริง ใช้กติกาบนตารางแทน ผลจึงแน่นอนและตรวจได้
+import { weightOf } from "./catalog.js";
 
 /** ต้องมีของหรือพื้นรถรองรับใต้กล่องอย่างน้อยเท่านี้ (สัดส่วนของพื้นที่ฐาน) */
 export const MIN_SUPPORT = 0.7;
-/** ดาว: สัดส่วนปริมาตรของกล่องที่ขึ้นรถได้ */
+/** ดาว: สัดส่วนปริมาตรของกล่องที่ขึ้นรถได้ (ดาวที่ 3 ต้องครบทุกกล่องและรถสมดุลด้วย) */
 export const STARS = [0.75, 0.9, 1];
+/** ซ้าย-ขวาสมดุล: จุดศูนย์ถ่วงห่างกลางรถไม่เกินสัดส่วนนี้ของความกว้าง */
+export const MAX_TILT = 0.1;
 
 /** หมุนรอบแกนตั้ง (สลับยาว-กว้าง) */
 export const rotate = ([dx, dy, dz]) => [dz, dy, dx];
@@ -45,6 +48,18 @@ export function clampPos(g, x, z, [dx, , dz]) {
   return { x: Math.max(0, Math.min(L - dx, x)), z: Math.max(0, Math.min(W - dz, z)) };
 }
 
+const overlap = (a0, a1, b0, b1) => a0 < b1 && b0 < a1;
+/**
+ * กล่อง b ขวางการขนกล่อง a ลงทางประตูท้ายไหม: b อยู่เหนือ a (ทับแนวเดียวกัน) หรืออยู่ระหว่าง a กับประตูท้าย
+ * ใช้ทั้งกติกาจุดส่ง (ของที่ส่งก่อนต้องหยิบออกได้ก่อน) และตอนสร้างด่าน
+ */
+export function blocks(b, a) {
+  const [ax, ay, az] = [[a.x, a.x + a.dims[0]], [a.y, a.y + a.dims[1]], [a.z, a.z + a.dims[2]]];
+  const [bx, by, bz] = [[b.x, b.x + b.dims[0]], [b.y, b.y + b.dims[1]], [b.z, b.z + b.dims[2]]];
+  const xs = overlap(...ax, ...bx), ys = overlap(...ay, ...by), zs = overlap(...az, ...bz);
+  return (b.y >= ay[1] && xs && zs) || (b.x >= ax[1] && ys && zs);
+}
+
 /**
  * ตรวจว่าวางกล่อง id ขนาดตามการหมุน dims ที่มุม x,z ได้ไหม
  * คืน { ok, y, support (0-1), reason }
@@ -56,12 +71,30 @@ export function check(g, id, { x, z, dims }) {
   if (g.placed.has(id)) return { ok: false, y: 0, support: 0, reason: "กล่องนี้อยู่บนรถแล้ว" };
   if (!same(dims, box.size)) return { ok: false, y: 0, support: 0, reason: "ขนาดกล่องไม่ตรง" };
   if (![x, z].every(Number.isInteger) || x < 0 || z < 0 || x + dx > L || z + dz > W) return { ok: false, y: 0, support: 0, reason: "ล้นออกนอกรถ" };
+  if (box.up && dy !== box.up) return { ok: false, y: 0, support: 0, reason: `ของเหลว ต้องตั้งขึ้น (สูง ${box.up * 10} ซม.) ห้ามพลิกตะแคง` };
   const y = restHeight(g, x, z, dx, dz);
   let held = 0;
-  for (let i = x; i < x + dx; i++) for (let k = z; k < z + dz; k++) if (y === 0 || cellAt(g, i, y - 1, k)) held++;
+  const under = new Set();
+  for (let i = x; i < x + dx; i++) for (let k = z; k < z + dz; k++) {
+    const v = y === 0 ? -1 : cellAt(g, i, y - 1, k);
+    if (v) held++;
+    if (v > 0) under.add(g.level.boxes[v - 1]);
+  }
   const support = held / (dx * dz);
-  if (y + dy > H) return { ok: false, y, support, reason: `สูงเกินหลังคารถ (เกิน ${(y + dy - H) * 10} ซม.)` };
-  if (support < MIN_SUPPORT - 1e-9) return { ok: false, y, support, reason: `ใต้กล่องมีของรองรับแค่ ${Math.round(support * 100)}% (ต้องอย่างน้อย ${MIN_SUPPORT * 100}%)` };
+  const no = (reason) => ({ ok: false, y, support, reason });
+  if (y + dy > H) return no(`สูงเกินหลังคารถ (เกิน ${(y + dy - H) * 10} ซม.)`);
+  if (support < MIN_SUPPORT - 1e-9) return no(`ใต้กล่องมีของรองรับแค่ ${Math.round(support * 100)}% (ต้องอย่างน้อย ${MIN_SUPPORT * 100}%)`);
+  const fragile = [...under].find((b) => b.fragile);
+  if (fragile) return no(`${fragile.id} เป็นของแตกง่าย ห้ามวางของทับ`);
+  if (box.stop) {
+    const me = { x, y, z, dims };
+    for (const [qid, q] of g.placed) {
+      const other = boxOf(g, qid);
+      if (!other.stop) continue;
+      if (other.stop < box.stop && blocks(me, q)) return no(`จะขวางทาง ${qid} ที่ต้องส่งก่อน (จุดส่งที่ ${other.stop}) ของที่ส่งก่อนต้องอยู่ใกล้ประตูท้ายและอยู่บน`);
+      if (other.stop > box.stop && blocks(q, me)) return no(`${qid} (จุดส่งที่ ${other.stop}) จะขวางกล่องนี้ ซึ่งต้องส่งก่อนที่จุดส่งที่ ${box.stop}`);
+    }
+  }
   return { ok: true, y, support, reason: "" };
 }
 
@@ -125,13 +158,42 @@ export function score(g) {
   const total = g.level.boxes.reduce((s, b) => s + vol(b), 0);
   const loadedVol = g.level.boxes.filter((b) => g.placed.has(b.id)).reduce((s, b) => s + vol(b), 0);
   const share = total ? loadedVol / total : 0;
+  const b = balance(g);
+  const done = g.placed.size === g.level.boxes.length;
+  let stars = STARS.filter((t) => share >= t - 1e-9).length;
+  if (stars === 3 && !b.balanced) stars = 2;
   return {
     loaded: g.placed.size, total: g.level.boxes.length,
     boxPct: Math.round(share * 1000) / 10, // % ของปริมาตรกล่องทั้งหมดที่ขึ้นรถ
     fillPct: Math.round((loadedVol / (L * W * H)) * 1000) / 10, // % ของพื้นที่ท้ายรถ
-    stars: STARS.filter((t) => share >= t - 1e-9).length,
-    done: g.placed.size === g.level.boxes.length,
+    stars, done, ...b,
   };
+}
+
+/**
+ * น้ำหนักและสมดุล: จุดศูนย์ถ่วงของกล่องบนรถ
+ * side = (ตำแหน่งข้าง - กลางรถ) / ความกว้าง: ค่าลบ = หนักไปทางขวาของรถ (z น้อย), ค่าบวก = ทางซ้าย
+ * front = ตำแหน่งตามความยาว / ความยาว: 0 = ชิดหัวรถ, 1 = ชิดประตูท้าย
+ */
+export function balance(g) {
+  const { L, W } = g.level.bay;
+  let kg = 0, mx = 0, mz = 0;
+  for (const [id, p] of g.placed) {
+    const w = weightOf(boxOf(g, id));
+    kg += w; mx += w * (p.x + p.dims[0] / 2); mz += w * (p.z + p.dims[2] / 2);
+  }
+  const totalKg = g.level.boxes.reduce((s, b) => s + weightOf(b), 0);
+  const side = kg ? mz / kg / W - 0.5 : 0;
+  const front = kg ? mx / kg / L : 0.5;
+  return { kg, totalKg, side: Math.round(side * 1000) / 1000, front: Math.round(front * 1000) / 1000, balanced: Math.abs(side) <= MAX_TILT + 1e-9 };
+}
+
+/** ท่าวางทั้งหมดของกล่อง (ไม่ซ้ำ) ตามกติกาตั้งขึ้น */
+export function orientations(box) {
+  const [a, b, c] = box.size;
+  const all = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+  const seen = new Set();
+  return all.filter((d) => (!box.up || d[1] === box.up) && !seen.has(d.join()) && seen.add(d.join()));
 }
 
 /** บันทึก/โหลด (เก็บแค่ตำแหน่งตามลำดับที่วาง จึงวางซ้ำได้ถูกต้องเสมอ) */

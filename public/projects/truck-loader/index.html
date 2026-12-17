@@ -39,6 +39,13 @@
       <button type="button" class="btn small" data-action="drop" id="dropBtn" title="วางกล่อง (Enter)">วาง <kbd>Enter</kbd></button>
       <button type="button" class="btn ghost small" data-action="cancel" title="วางคืนในรายการ (Esc)">ยกเลิก</button>
     </div>
+    <div class="hold-bar replay-bar" id="replayBar" hidden>
+      <span class="hold-name" id="replayName"></span>
+      <button type="button" class="btn ghost small" data-action="rp-prev" aria-label="ย้อนหนึ่งขั้น" title="ย้อนหนึ่งขั้น (←)">◀</button>
+      <button type="button" class="btn small" data-action="rp-play" id="rpPlay">หยุด</button>
+      <button type="button" class="btn ghost small" data-action="rp-next" aria-label="ไปขั้นถัดไป" title="ขั้นถัดไป (→)">▶</button>
+      <button type="button" class="btn ghost small" data-action="rp-exit" title="กลับไปเล่นต่อ (Esc)">กลับไปเล่นต่อ</button>
+    </div>
     <p class="stage-hint" id="stageHint">ลากเพื่อหมุนมุมกล้อง · เลื่อนลูกกลิ้งหรือบีบนิ้วเพื่อซูม</p>
     <div class="webgl-error" id="webglError" hidden>เบราว์เซอร์นี้แสดงภาพ 3 มิติ (WebGL) ไม่ได้ ลองเปิดด้วย Chrome, Edge, Safari หรือ Firefox รุ่นใหม่</div>
   </section>
@@ -51,10 +58,18 @@
       </div>
       <div class="bar" aria-hidden="true"><span id="barFill"></span><i style="left:75%"></i><i style="left:90%"></i></div>
       <p class="hint num" id="fillText"></p>
+      <div class="balance">
+        <div class="bal-map" aria-hidden="true"><span class="cab">หัวรถ</span><i class="band"></i><b id="balDot" hidden></b><span class="lr"><span>ซ้าย</span><span>ขวา</span></span></div>
+        <div class="bal-info">
+          <p class="hint num" id="weightText"></p>
+          <p class="bal-text" id="balText"></p>
+        </div>
+      </div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
       <div class="row">
         <button type="button" class="btn ghost small" data-action="undo" id="undoBtn">ย้อนกลับ</button>
         <button type="button" class="btn ghost small" data-action="reset">เริ่มด่านนี้ใหม่</button>
+        <button type="button" class="btn ghost small" data-action="helper">ตัวช่วยจัดของ</button>
       </div>
     </section>
     <section class="card tray-card">
@@ -67,7 +82,7 @@
 
 <footer class="foot">
   เกมนี้ใช้ข้อมูลสมมติ (ร้าน นพเก้า ฟู้ดซัพพลาย และสินค้าไม่มีอยู่จริง) · ความคืบหน้าเก็บในเบราว์เซอร์นี้เท่านั้น ·
-  1 ช่องของตาราง = 10 ซม. · กติกาใช้ตารางแทนฟิสิกส์จริง: กล่องต้องมีของรองรับใต้ฐานอย่างน้อย 70%
+  1 ช่องของตาราง = 10 ซม. · กติกาใช้ตารางแทนฟิสิกส์จริง: กล่องต้องมีของรองรับใต้ฐานอย่างน้อย 70% · น้ำหนักประมาณจากปริมาตร
 </footer>
 
 <dialog id="levelDlg" class="dlg" aria-labelledby="levelDlgTitle">
@@ -86,18 +101,35 @@
     <li>คลิกกล่องบนรถเพื่อยกกลับมาจัดใหม่ (ยกได้เฉพาะกล่องที่ไม่มีอะไรทับ)</li>
   </ol>
   <p><b>กติกา</b> กล่องต้องอยู่ในรถทั้งหมด ไม่สูงเกินหลังคา และมีของหรือพื้นรถรองรับใต้ฐานอย่างน้อย 70%</p>
-  <p><b>ดาว</b> ★ ขึ้นรถได้ 75% ของปริมาตรกล่อง · ★★ 90% · ★★★ ครบทุกกล่อง (ทุกด่านมีวิธีจัดให้ครบ)</p>
+  <ul class="help rules">
+    <li><span class="tg up">↑ ตั้งขึ้น</span> ของเหลว หมุนได้แต่ห้ามพลิกตะแคง (เริ่มด่าน 2)</li>
+    <li><span class="tg fragile">! แตกง่าย</span> ห้ามวางอะไรทับ (เริ่มด่าน 3)</li>
+    <li><span class="tg stop">จุด 1</span> ลำดับส่ง: ของจุดที่ส่งก่อนต้องหยิบลงได้ก่อน ห้ามมีของจุดหลังกว่าทับหรือขวางระหว่างกล่องกับประตูท้าย ของที่ส่งทีหลังจึงควรขึ้นรถก่อนและไว้ชิดหัวรถ (เริ่มด่าน 4)</li>
+    <li><b>สมดุล</b> น้ำหนักซ้าย-ขวาต้องเอียงไม่เกิน 10% ดูได้จากแผนผังน้ำหนักในแผงความคืบหน้า</li>
+  </ul>
+  <p><b>ดาว</b> ★ ขึ้นรถได้ 75% ของปริมาตรกล่อง · ★★ 90% · ★★★ ครบทุกกล่องและรถสมดุล (ทุกด่านมีวิธีจัดให้ครบ)</p>
+  <p><b>ตัวช่วยจัดของ</b> ให้ระบบลองจัดให้ดูเป็นขั้นๆ หรือดูเฉลย ระหว่างดู ของที่คุณจัดไว้ไม่หาย</p>
   <div class="row end"><button type="button" class="btn" data-close>เริ่มเล่น</button></div>
 </dialog>
 
 <dialog id="doneDlg" class="dlg" aria-labelledby="doneTitle">
   <h2 id="doneTitle">ครบทุกกล่องแล้ว!</h2>
-  <p class="done-stars" aria-label="3 ดาว">★★★</p>
+  <p class="done-stars" id="doneStars" aria-label="3 ดาว">★★★</p>
   <p id="doneText"></p>
   <div class="row end">
     <button type="button" class="btn ghost" data-close>ดูท้ายรถ</button>
     <button type="button" class="btn" data-action="next" id="nextBtn">ด่านถัดไป</button>
   </div>
+</dialog>
+
+<dialog id="helperDlg" class="dlg" aria-labelledby="helperTitle">
+  <div class="dlg-head"><h2 id="helperTitle">ตัวช่วยจัดของ</h2><button type="button" class="x" data-close aria-label="ปิด">×</button></div>
+  <p class="hint">ดูการจัดของทีละกล่อง ของที่คุณจัดไว้ไม่หาย และไม่มีผลกับดาว</p>
+  <div class="helper-opts">
+    <button type="button" class="opt" data-action="solve"><b>ให้ระบบลองคิดเอง</b><span>อัลกอริทึมค้นหาแบบย้อนรอย ถ้าหาไม่ทันจะใช้วิธีละโมบลองหลายแบบ ใช้กติกาเดียวกับผู้เล่น แต่อาจใส่ไม่ครบ</span></button>
+    <button type="button" class="opt" data-action="answer"><b>ดูเฉลย</b><span>วิธีที่ใส่ได้ครบทุกกล่อง (เก็บไว้ตอนสร้างด่าน)</span></button>
+  </div>
+  <p class="hint num" id="solveResult" role="status"></p>
 </dialog>
 
 <div class="toast" id="toast" role="status" hidden></div>

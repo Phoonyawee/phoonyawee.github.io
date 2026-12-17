@@ -3,6 +3,7 @@ import * as T from "three-lite";
 import { PRODUCTS, sizeText, weightOf } from "./lib/catalog.js";
 import { LEVELS, levelById } from "./lib/levels.js";
 import * as G from "./lib/game.js";
+import { solve } from "./lib/solver.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -28,6 +29,7 @@ let level = levelById(store.current) ?? LEVELS[0];
 if (!unlocked(level.id)) level = LEVELS[0];
 let game = G.restore(level, store.games[level.id]);
 let held = null; // { id, dims, x, z, check }
+let replay = null; // โหมดดูตัวช่วยจัด: { steps, i, playing, timer, saved, title }
 
 let toastTimer;
 function toast(msg) {
@@ -155,7 +157,7 @@ function textTexture(text, w, h, color) {
 }
 
 // ป้ายบนหน้ากล่อง: ตัวอักษรย่อ ชื่อสินค้า และรหัสกล่อง (ขนาดภาพตามสัดส่วนหน้ากล่อง)
-function faceTexture(box, w, h, big) {
+function faceTexture(box, w, h, big, vertical) {
   const px = 72, c = document.createElement("canvas");
   c.width = Math.max(1, w) * px; c.height = Math.max(1, h) * px;
   const x = c.getContext("2d"), color = colorOf(box.product), ink = inkOf(color);
@@ -172,6 +174,23 @@ function faceTexture(box, w, h, big) {
     x.font = `700 ${m * 0.4}px "Noto Sans Thai", sans-serif`;
     x.fillText(PRODUCTS[box.product].mark, c.width / 2, c.height / 2);
   }
+  // ป้ายกติกา: เลขจุดส่ง (วงกลมมุมซ้ายบน), ตั้งขึ้น (ลูกศรมุมขวาบน บนหน้าด้านข้าง), แตกง่าย (แถบแดงด้านล่าง)
+  const r = m * 0.13, pad = m * 0.06;
+  if (box.stop) {
+    x.fillStyle = "#17181a"; x.beginPath(); x.arc(pad + r, pad + r, r, 0, Math.PI * 2); x.fill();
+    x.fillStyle = "#ffffff"; x.font = `700 ${r * 1.3}px "Noto Sans Thai", sans-serif`;
+    x.fillText(String(box.stop), pad + r, pad + r * 1.05);
+  }
+  if (box.up && vertical) {
+    x.fillStyle = ink; x.font = `700 ${r * 1.6}px "Noto Sans Thai", sans-serif`;
+    x.fillText("↑↑", c.width - pad - r * 1.4, pad + r);
+  }
+  if (box.fragile) {
+    const bh = m * 0.17;
+    x.fillStyle = "#c62828"; x.fillRect(0, c.height - bh, c.width, bh);
+    x.fillStyle = "#ffffff"; x.font = `700 ${bh * 0.62}px "Noto Sans Thai", sans-serif`;
+    x.fillText(big ? "! แตกง่าย" : "!", c.width / 2, c.height - bh / 2);
+  }
   const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
@@ -182,9 +201,9 @@ function boxMesh(box, p) {
   const [dx, dy, dz] = p.dims;
   const geo = new T.BoxGeometry(dx - GAP, dy - GAP, dz - GAP);
   // ลำดับหน้า: +x (ประตูท้าย), -x, +y (บน), -y, +z, -z
-  const mat = (w, h, big) => new T.MeshStandardMaterial({ map: faceTexture(box, w, h, big), roughness: 0.85 });
+  const mat = (w, h, big, vertical = true) => new T.MeshStandardMaterial({ map: faceTexture(box, w, h, big, vertical), roughness: 0.85 });
   const side = mat(dz, dy, false);
-  const mats = [mat(dz, dy, true), side, mat(dx, dz, true), side, mat(dx, dy, true), mat(dx, dy, true)];
+  const mats = [mat(dz, dy, true), side, mat(dx, dz, true, false), side, mat(dx, dy, true), mat(dx, dy, true)];
   const m = new T.Mesh(geo, mats);
   m.position.set(p.x + dx / 2, p.y + dy / 2, p.z + dz / 2);
   m.castShadow = true; m.receiveShadow = true;
@@ -197,6 +216,10 @@ function disposeMesh(m) {
   m.geometry.dispose();
   for (const x of [].concat(m.material)) { x.map?.dispose(); x.dispose(); }
   m.children.forEach((c) => { c.geometry.dispose(); c.material.dispose(); });
+}
+function clearMeshes() {
+  for (const m of meshes.values()) { world.remove(m); disposeMesh(m); }
+  meshes.clear();
 }
 function syncMeshes(animateId = null) {
   for (const [id, m] of meshes) if (!game.placed.has(id)) { world.remove(m); disposeMesh(m); meshes.delete(id); }
@@ -321,13 +344,13 @@ if (renderer) {
   const el = renderer.domElement;
   el.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
   el.addEventListener("pointermove", (e) => {
-    if (e.pointerType === "mouse" && !e.buttons && held) aimAt(cellAt(e));
+    if (e.pointerType === "mouse" && !e.buttons && held && !replay) aimAt(cellAt(e));
   });
   el.addEventListener("pointerup", (e) => {
     if (!down) return;
     const tap = Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && performance.now() - down.t < 600;
     down = null;
-    if (!tap) return;
+    if (!tap || replay) return;
     const cell = cellAt(e);
     if (held) {
       if (e.pointerType === "mouse") { aimAt(cell); drop(); }
@@ -339,7 +362,12 @@ if (renderer) {
 function boxById(id) { return level.boxes.find((b) => b.id === id); }
 function hold(id, dims = null) {
   const box = boxById(id);
-  const d = dims ?? [box.size[0], box.size[2], box.size[1]]; // เริ่มแบบวางราบ: ด้านยาวตามความยาวรถ ด้านสั้นสุดเป็นความสูง
+  let d = dims ?? [box.size[0], box.size[2], box.size[1]]; // เริ่มแบบวางราบ: ด้านยาวตามความยาวรถ ด้านสั้นสุดเป็นความสูง
+  if (!dims && box.up) { // ของเหลว: เริ่มแบบตั้งขึ้น
+    const rest = [...box.size];
+    rest.splice(rest.indexOf(box.up), 1);
+    d = [rest[0], box.up, rest[1]];
+  }
   const { L, W } = level.bay;
   const start = held ? { x: held.x, z: held.z } : { x: L - d[0], z: Math.floor((W - d[2]) / 2) };
   held = { id, dims: d, ...G.clampPos(game, start.x, start.z, d), check: null };
@@ -357,6 +385,7 @@ function release() {
 }
 function turn(fn) {
   if (!held) return;
+  if (fn === G.tip && boxById(held.id).up) { setStatus("ของเหลวต้องตั้งขึ้น ห้ามพลิกตะแคง (หมุนได้)", "bad"); return; }
   held.dims = fn(held.dims);
   Object.assign(held, G.clampPos(game, held.x, held.z, held.dims));
   buildGhost();
@@ -373,7 +402,7 @@ function drop() {
   syncMeshes(id);
   afterChange();
   // ถือกล่องถัดไปอัตโนมัติให้วางต่อได้เร็ว
-  const next = level.boxes.find((b) => !game.placed.has(b.id));
+  const next = trayOrder()[0];
   if (next) hold(next.id);
   else { renderHold(); setStatus("ขึ้นรถครบทุกกล่องแล้ว", "ok"); }
 }
@@ -405,19 +434,45 @@ function renderHold() {
   $("#holdBar").hidden = !held;
   if (!held) return;
   const box = boxById(held.id);
-  $("#holdName").innerHTML = `${swatch(box, true)}${esc(PRODUCTS[box.product].name)} ${esc(box.id)} <span class="hint num">${sizeText(held.dims)} ซม.</span>`;
+  $("#holdName").innerHTML = `${swatch(box, true)}${esc(PRODUCTS[box.product].name)} ${esc(box.id)} <span class="hint num">${sizeText(held.dims)} ซม.</span>${tags(box)}`;
+  const tipBtn = $('[data-action="tip"]');
+  tipBtn.disabled = !!box.up;
+  tipBtn.title = box.up ? "ของเหลวต้องตั้งขึ้น ห้ามพลิก" : "พลิกตะแคง (T)";
+}
+/** ป้ายกติกาของกล่อง (ข้อความคู่สัญลักษณ์ ไม่ใช้สีอย่างเดียว) */
+function tags(b) {
+  const t = [];
+  if (b.stop) t.push(`<span class="tg stop">จุด ${b.stop}</span>`);
+  if (b.up) t.push('<span class="tg up">↑ ตั้งขึ้น</span>');
+  if (b.fragile) t.push('<span class="tg fragile">! แตกง่าย</span>');
+  return t.length ? `<span class="tgs">${t.join("")}</span>` : "";
+}
+const ruleText = (b) => [b.stop && `ส่งจุดที่ ${b.stop}`, b.up && "ต้องตั้งขึ้น", b.fragile && "แตกง่าย ห้ามวางทับ"].filter(Boolean).join(" ");
+/** ลำดับแนะนำ: ของส่งทีหลังขึ้นก่อน (ไปอยู่ชิดหัวรถ) ของแตกง่ายไว้ท้าย */
+function trayOrder() {
+  return level.boxes.filter((b) => !game.placed.has(b.id))
+    .sort((a, b) => (b.stop ?? 0) - (a.stop ?? 0) || !!a.fragile - !!b.fragile || a.id.localeCompare(b.id));
 }
 function renderTray() {
-  const left = level.boxes.filter((b) => !game.placed.has(b.id));
+  const left = trayOrder();
   $("#trayCount").textContent = `${left.length} กล่อง`;
+  let group = null;
   $("#tray").innerHTML = left.length
-    ? left.map((b) => `<button type="button" role="listitem" data-box="${b.id}" aria-pressed="${held?.id === b.id}" aria-label="${esc(`${PRODUCTS[b.product].name} ${b.id} ขนาด ${sizeText(b.size)} ซม.`)}">
-        ${swatch(b)}<span class="nm">${esc(PRODUCTS[b.product].name)} <small>${b.id}</small></span><span class="sz num">${sizeText(b.size)} ซม.<span class="kg">${weightOf(b)} กก.</span></span></button>`).join("")
+    ? left.map((b) => {
+      let head = "";
+      if (b.stop && b.stop !== group) {
+        group = b.stop;
+        const last = b.stop === level.rules.stops, first = b.stop === 1;
+        head = `<div class="grp" role="listitem">จุดส่งที่ ${b.stop}${last ? " · ส่งทีหลังสุด ขึ้นรถก่อน (ไว้ชิดหัวรถ)" : first ? " · ส่งก่อน ขึ้นรถทีหลัง (ไว้ใกล้ประตูท้าย)" : ""}</div>`;
+      }
+      return `${head}<button type="button" role="listitem" data-box="${b.id}" aria-pressed="${held?.id === b.id}" aria-label="${esc(`${PRODUCTS[b.product].name} ${b.id} ขนาด ${sizeText(b.size)} ซม. ${ruleText(b)}`)}">
+        ${swatch(b)}<span class="nm">${esc(PRODUCTS[b.product].name)} <small>${b.id}</small>${tags(b)}</span><span class="sz num">${sizeText(b.size)} ซม.<span class="kg">${weightOf(b)} กก.</span></span></button>`;
+    }).join("")
     : '<p class="empty">ขึ้นรถครบทุกกล่องแล้ว</p>';
 }
 $("#tray").addEventListener("click", (e) => {
   const b = e.target.closest("[data-box]");
-  if (!b) return;
+  if (!b || replay) return;
   if (held?.id === b.dataset.box) release();
   else hold(b.dataset.box);
 });
@@ -429,18 +484,42 @@ function renderScore() {
   $("#stars").setAttribute("aria-label", `${s.stars} จาก 3 ดาว`);
   $("#barFill").style.width = `${s.boxPct}%`;
   $("#fillText").textContent = `ปริมาตรกล่องขึ้นรถแล้ว ${s.boxPct}% · ใช้พื้นที่ท้ายรถ ${s.fillPct}% · ขีดบนแถบ = ★★ 75% และ 90%`;
-  $("#undoBtn").disabled = !game.history.length;
+  $("#undoBtn").disabled = !game.history.length || !!replay;
+  renderBalance(s);
   return s;
+}
+/** น้ำหนักและสมดุล: แผนผังท้ายรถมองจากบน (หัวรถอยู่ด้านบน) จุด = จุดศูนย์ถ่วง แถบกลาง = ช่วงที่ถือว่าสมดุล */
+function renderBalance(s) {
+  $("#weightText").textContent = `น้ำหนักบนรถ ${s.kg.toLocaleString("th-TH")} / ${s.totalKg.toLocaleString("th-TH")} กก.`;
+  const dot = $("#balDot");
+  dot.hidden = !s.kg;
+  dot.style.left = `${(0.5 - s.side) * 100}%`;
+  dot.style.top = `${s.front * 100}%`;
+  dot.classList.toggle("bad", !s.balanced);
+  const pct = Math.round(Math.abs(s.side) * 100);
+  const way = s.side < 0 ? "ขวา" : "ซ้าย";
+  let text = !s.kg ? "ยังไม่มีของบนรถ"
+    : s.balanced ? `✓ ซ้าย-ขวาสมดุล${pct ? ` (เอียงไปทาง${way} ${pct}%)` : ""}`
+      : `✗ หนักไปทาง${way} ${pct}% (ต้องไม่เกิน ${G.MAX_TILT * 100}% ถึงจะได้ ★★★)`;
+  if (s.kg && s.front > 0.65) text += " · ของหนักค่อนไปทางท้ายรถ";
+  const t = $("#balText");
+  t.textContent = text;
+  t.className = `bal-text ${s.kg ? (s.balanced ? "ok" : "bad") : ""}`;
 }
 function afterChange() {
   store.games[level.id] = G.serialize(game);
   const s = renderScore();
   const best = store.best[level.id];
-  if (!best || s.boxPct > best.boxPct) store.best[level.id] = { stars: s.stars, boxPct: s.boxPct };
+  if (!best || s.stars > best.stars || (s.stars === best.stars && s.boxPct > best.boxPct)) store.best[level.id] = { stars: s.stars, boxPct: s.boxPct };
   save();
   renderTray();
   if (s.done) {
-    $("#doneText").textContent = `${level.name}: จัดครบ ${s.total} กล่อง ใช้พื้นที่ท้ายรถ ${s.fillPct}%`;
+    $("#doneTitle").textContent = s.stars === 3 ? "ครบทุกกล่องแล้ว!" : "ครบทุกกล่อง แต่รถยังเอียง";
+    $("#doneStars").textContent = "★".repeat(s.stars) + "☆".repeat(3 - s.stars);
+    $("#doneStars").setAttribute("aria-label", `${s.stars} ดาว`);
+    $("#doneText").textContent = s.stars === 3
+      ? `${level.name}: จัดครบ ${s.total} กล่อง ใช้พื้นที่ท้ายรถ ${s.fillPct}% และรถสมดุล`
+      : `${level.name}: ขึ้นรถครบแล้ว แต่น้ำหนักเอียงไปข้างหนึ่ง ${Math.round(Math.abs(s.side) * 100)}% ลองสลับกล่องหนักไปอีกฝั่งเพื่อรับ ★★★`;
     const next = levelById(level.id + 1);
     $("#nextBtn").hidden = !next;
     setTimeout(() => $("#doneDlg").showModal(), 350);
@@ -452,9 +531,10 @@ function loadLevel(l) {
   level = l;
   store.current = l.id;
   save();
-  for (const m of meshes.values()) { world.remove(m); disposeMesh(m); }
-  meshes.clear();
+  if (replay) endReplay(false);
+  clearMeshes();
   game = G.restore(l, store.games[l.id]);
+  solved = null;
   held = null;
   $("#levelLabel").textContent = `ด่าน ${l.id}: ${l.name}`;
   $("#levelIntro").textContent = `${l.intro} · ท้ายรถ ${sizeText([l.bay.L, l.bay.W, l.bay.H])} ซม. (ยาว×กว้าง×สูง)`;
@@ -467,6 +547,7 @@ function loadLevel(l) {
   setCamera("angle");
   release();
 }
+const rulesText = (l) => ["กติกา: ไม่ล้น ไม่เกินหลังคา มีของรองรับ", l.rules.upright && "ของเหลวตั้งขึ้น", l.rules.fragile && "ของแตกง่ายห้ามทับ", l.rules.stops && `${l.rules.stops} จุดส่ง`].filter(Boolean).join(" · ");
 function renderLevels() {
   $("#levelList").innerHTML = LEVELS.map((l) => {
     const b = store.best[l.id];
@@ -475,6 +556,7 @@ function renderLevels() {
       <b>ด่าน ${l.id}: ${esc(l.name)}</b>
       <span class="st" aria-label="${b?.stars ?? 0} ดาว">${starsHtml(b?.stars ?? 0)}</span>
       <span class="meta">${open ? `${l.boxes.length} กล่อง · ท้ายรถ ${sizeText([l.bay.L, l.bay.W, l.bay.H])} ซม.${b ? ` · ดีสุด ${b.boxPct}%` : ""}` : "ได้ 1 ดาวในด่านก่อนหน้าเพื่อปลดล็อก"}</span>
+      ${open ? `<span class="meta">${esc(rulesText(l))}</span>` : ""}
     </button></li>`;
   }).join("");
 }
@@ -497,6 +579,7 @@ document.addEventListener("click", (e) => {
   if (a === "tip") turn(G.tip);
   if (a === "drop") drop();
   if (a === "cancel") release();
+  if (replay && ["undo", "reset", "rotate", "tip", "drop"].includes(a)) return;
   if (a === "undo") {
     const h = G.undo(game);
     if (!h) return;
@@ -511,6 +594,13 @@ document.addEventListener("click", (e) => {
     delete store.games[level.id];
     loadLevel(level);
   }
+  if (a === "helper") openHelper();
+  if (a === "solve") runSolver();
+  if (a === "answer") { $("#helperDlg").close(); startReplay(level.solution, "เฉลย: วิธีที่ใส่ได้ครบทุกกล่อง"); }
+  if (a === "rp-prev") { pauseReplay(); stepReplay(-1); }
+  if (a === "rp-next") { pauseReplay(); stepReplay(1); }
+  if (a === "rp-play") togglePlay();
+  if (a === "rp-exit") endReplay();
   if (a === "next") {
     $("#doneDlg").close();
     const n = levelById(level.id + 1);
@@ -520,6 +610,13 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, textarea, select, dialog[open]") || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
+  if (replay) {
+    if (k === "arrowleft") { pauseReplay(); stepReplay(-1); }
+    else if (k === "arrowright") { pauseReplay(); stepReplay(1); }
+    else if (k === " ") { e.preventDefault(); togglePlay(); }
+    else if (k === "escape") endReplay();
+    return;
+  }
   if (k === "z" && game.history.length) { $("#undoBtn").click(); return; }
   if (!held) return;
   const move = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
@@ -533,6 +630,89 @@ document.addEventListener("keydown", (e) => {
   else if (k === "escape") release();
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { buildTruck(); requestRender(); });
+
+// ---------- ตัวช่วยจัดของ + ดูย้อนเป็นขั้นๆ ----------
+// ระหว่างดู ใช้รถจำลองแยกจากของผู้เล่น ออกมาแล้วกลับสู่สภาพเดิม และไม่มีผลกับดาว
+let solved = null; // ผลของตัวช่วยในด่านปัจจุบัน (คิดครั้งเดียว)
+function openHelper() {
+  $("#solveResult").textContent = solved ? solvedText(solved) : "";
+  $("#helperDlg").showModal();
+}
+const solvedText = (r) => `ระบบจัดได้ ${r.steps.length}/${level.boxes.length} กล่อง (${r.score.boxPct}% ของปริมาตร)${r.method === "exact" ? " ด้วยการค้นหาแบบย้อนรอย" : " ด้วยวิธีละโมบ ลอง " + r.tries + " แบบ"}`;
+function runSolver() {
+  const out = $("#solveResult");
+  out.textContent = "กำลังคิด…";
+  const btn = $('[data-action="solve"]');
+  btn.disabled = true;
+  setTimeout(() => {
+    solved ??= solve(level);
+    btn.disabled = false;
+    $("#helperDlg").close();
+    startReplay(solved.steps, solvedText(solved));
+  }, 30);
+}
+function startReplay(steps, title) {
+  if (replay) endReplay(false); // เปิดตัวช่วยซ้อนระหว่างดู: คืนของผู้เล่นก่อน
+  if (held) release();
+  replay = { steps, i: 0, playing: true, timer: 0, saved: game, title };
+  game = G.createGame(level);
+  clearMeshes();
+  document.body.classList.add("replaying");
+  renderScore();
+  renderReplay();
+  setStatus("โหมดดูตัวช่วย: ของที่คุณจัดไว้ยังอยู่ กด \"กลับไปเล่นต่อ\" เพื่อกลับ", "ok");
+  replay.timer = setTimeout(tick, 400);
+}
+function stepReplay(dir) {
+  if (!replay) return;
+  if (dir > 0 && replay.i < replay.steps.length) {
+    const s = replay.steps[replay.i++];
+    G.place(game, s.id, s);
+    syncMeshes(s.id);
+  } else if (dir < 0 && replay.i > 0) {
+    G.undo(game);
+    replay.i--;
+    syncMeshes();
+  }
+  renderScore();
+  renderReplay();
+}
+function tick() {
+  if (!replay?.playing) return;
+  if (replay.i >= replay.steps.length) { replay.playing = false; renderReplay(); return; }
+  stepReplay(1);
+  replay.timer = setTimeout(tick, 600);
+}
+function pauseReplay() { if (replay) { replay.playing = false; clearTimeout(replay.timer); } }
+function togglePlay() {
+  if (!replay) return;
+  if (replay.playing) { pauseReplay(); renderReplay(); return; }
+  if (replay.i >= replay.steps.length) { game = G.createGame(level); clearMeshes(); replay.i = 0; }
+  replay.playing = true;
+  renderReplay();
+  tick();
+}
+function renderReplay() {
+  $("#replayBar").hidden = !replay;
+  if (!replay) return;
+  const s = replay.steps[replay.i - 1];
+  const b = s && boxById(s.id);
+  $("#replayName").innerHTML = `<b>${esc(replay.title)}</b><span class="hint num">ขั้น ${replay.i}/${replay.steps.length}${b ? ` · ${esc(PRODUCTS[b.product].name)} ${b.id} ${sizeText(s.dims)} ซม.` : ""}</span>`;
+  $("#rpPlay").textContent = replay.playing ? "หยุด" : replay.i >= replay.steps.length ? "ดูอีกครั้ง" : "เล่น";
+}
+function endReplay(redraw = true) {
+  if (!replay) return;
+  pauseReplay();
+  game = replay.saved;
+  replay = null;
+  document.body.classList.remove("replaying");
+  renderReplay();
+  if (!redraw) return;
+  clearMeshes();
+  syncMeshes();
+  renderScore();
+  release();
+}
 
 // เริ่มต้น: รอฟอนต์ไทยก่อนวาดป้ายบนกล่อง
 await document.fonts.load('600 20px "Noto Sans Thai"', "ไข่").catch(() => {});
