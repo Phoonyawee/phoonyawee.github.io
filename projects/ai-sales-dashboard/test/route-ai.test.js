@@ -72,6 +72,8 @@ test("ลองคำสั่งกับสำเนา: ข้อมูลจ
   const pv2 = previewCommand(s, [{ type: "cancel_order", order: "SO-0005" }]);
   assert.ok(pv2.diff.changes.every((c) => c.kind !== "moved"));
   assert.equal(planDiff(s, s).changes.length, 0);
+  const same = previewCommand(s, [{ type: "set_window", order: "SO-0001", window: "morning" }]);
+  assert.match(same.results[0].message, /อยู่แล้ว/, "ช่วงเดิม = แจ้งว่าไม่มีอะไรเปลี่ยน");
 });
 
 test("คำสั่งระหว่างจำลอง: รถเสียหลังออกจากคลัง จุดที่ส่งแล้วอยู่ที่เดิม รถคันนั้นไม่รับงานเพิ่ม", () => {

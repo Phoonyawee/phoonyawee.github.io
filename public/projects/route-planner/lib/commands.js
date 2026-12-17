@@ -138,6 +138,8 @@ export function applyAction(state, a) {
     }
     case "set_window": {
       const o = orderOf(state, a.order);
+      const w = a.window === "custom" ? a : WINDOWS[a.window];
+      if (o.status === "planned" && o.open === w.open && o.close === w.close) throw new Error(`${o.id} รับของช่วง ${windowText(a)} อยู่แล้ว`);
       W.saveOrder(state, orderInput(o, a.window === "custom" ? { window: "custom", open: a.open, close: a.close } : { window: a.window }));
       return `${orderLabel(state, o.id)} รับของ ${windowText(a)}`;
     }
