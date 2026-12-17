@@ -512,3 +512,43 @@ code { font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-r
 .chat-table tr.off td { color: var(--text-secondary); }
 .good-txt { color: var(--good); font-weight: 600; }
 @media (max-width: 720px) { .top-actions .pill { order: 3; } }
+
+/* ---------- เฟส 4: รายงาน แชทถามข้อมูล ---------- */
+.muted { color: var(--text-secondary); font-weight: 400; }
+.report-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.report-table th, .report-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; vertical-align: top; }
+.report-table thead th { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.report-table .left { text-align: left; }
+.report-table tbody th { font-weight: 600; }
+.report-table .sub { display: block; font-weight: 400; font-size: 12px; color: var(--text-secondary); margin-left: 16px; }
+.report-table .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 6px; }
+.report-table .meter { display: block; width: 100%; min-width: 80px; margin: 5px 0 0; }
+.report-table tfoot th, .report-table tfoot td { border-bottom: 0; border-top: 2px solid var(--line); font-weight: 600; }
+.prob-group + .prob-group { margin-top: 14px; }
+.prob-group h3 { font-size: 14px; margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
+.prob-group ul { margin: 0; padding-left: 26px; display: grid; gap: 4px; line-height: 1.6; }
+.prob-group a, .msg-a .text a { color: var(--accent); font-weight: 600; }
+.ok-line { display: flex; align-items: center; gap: 8px; margin: 0; }
+.chat .card-head { align-items: center; justify-content: space-between; }
+#askForm { display: flex; gap: 8px; }
+#askForm input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chips button { font: inherit; font-size: 13px; padding: 3px 12px; border-radius: 99px; border: 1px solid var(--line); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.chips button:hover { color: var(--text-primary); border-color: var(--accent); }
+#conversation { display: grid; gap: 12px; margin-top: 14px; }
+#conversation:empty { display: none; }
+.msg-q { justify-self: end; max-width: 80%; background: var(--accent); color: var(--on-accent); padding: 8px 12px; border-radius: 12px 12px 2px 12px; overflow-wrap: anywhere; }
+.msg-a { background: var(--surface-2); border: 1px solid var(--line); padding: 12px 14px; border-radius: 12px 12px 12px 2px; display: grid; gap: 10px; min-width: 0; }
+.msg-a .text { white-space: pre-wrap; line-height: 1.65; overflow-wrap: anywhere; }
+.msg-a.error .text { color: var(--critical); }
+.msg-a .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.msg-a .mode-tag { font-size: 12px; color: var(--text-muted); }
+.steps { font-size: 12px; color: var(--text-secondary); }
+.steps summary { cursor: pointer; }
+.steps code { font-size: 11px; word-break: break-all; }
+.thinking { color: var(--text-secondary); }
+.thinking::after { content: "…"; animation: dots 1.2s steps(3) infinite; }
+@keyframes dots { 0% { content: "."; } 33% { content: ".."; } 66% { content: "..."; } }
+.chat-note { margin-top: 12px; }
+@media (max-width: 600px) { .msg-q { max-width: 95%; } .msg-a .charts { grid-template-columns: 1fr; } .report-table { font-size: 13px; } }
+@media (max-width: 1440px) and (min-width: 861px) { .tabs a { padding: 6px 9px; } .top-actions .pill { max-width: 220px; overflow: hidden; text-overflow: ellipsis; } }

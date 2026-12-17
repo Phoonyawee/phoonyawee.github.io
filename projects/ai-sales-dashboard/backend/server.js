@@ -10,7 +10,7 @@ import { createSalesProject } from "./sales.js";
 import { parseOpdPayload, askOpd } from "./opd.js";
 import { parseExtractPayload, parseEmailPayload, parseInvoiceStatePayload, extractInvoice, draftEmail, askInvoice, UserFacingError } from "./invoice.js";
 import { parseTriagePayload, parseReplyPayload, parseKbPayload, parseHelpdeskStatePayload, aiTriage, aiReply, aiKbDraft, askHelpdesk } from "./helpdesk.js";
-import { parseRouteCommandPayload, parseRouteChatPayload, aiRouteCommand, aiRouteChat } from "./route.js";
+import { parseRouteCommandPayload, parseRouteChatPayload, parseRouteAskPayload, aiRouteCommand, aiRouteChat, askRoute as askRouteAi } from "./route.js";
 import { createQuota, storeFromEnv } from "./quota.js";
 import { normalizeKeyword } from "../../../public/projects/ai-sales-dashboard/lib/ai-mode.js";
 
@@ -157,6 +157,7 @@ app.post("/api/helpdesk/reply", large, aiRoute("helpdesk", (req) => parseReplyPa
 app.post("/api/helpdesk/kb", large, aiRoute("helpdesk", (req) => parseKbPayload(req.body), (o) => aiKbDraft(o), () => "kb"));
 app.post("/api/helpdesk/ask", queue, askRoute("helpdesk", (req) => parseHelpdeskStatePayload(req.body), (o) => askHelpdesk(o)));
 app.post("/api/route/command", large, aiRoute("route", (req) => parseRouteCommandPayload(req.body), (o) => aiRouteCommand(o), (out) => `command actions=${out.command.actions.length}`));
+app.post("/api/route/ask", large, askRoute("route", (req) => parseRouteAskPayload(req.body), (o) => askRouteAi(o)));
 app.post("/api/route/chat-orders", large, aiRoute("route", (req) => parseRouteChatPayload(req.body), (o) => aiRouteChat(o), (out) => `chat orders=${out.chat.orders.length}`));
 app.use("/api", (err, req, res, next) => {
   if (err?.type === "entity.too.large") return res.status(413).json({ error: "ข้อมูลที่ส่งมาใหญ่เกินไป" });

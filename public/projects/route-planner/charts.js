@@ -24,7 +24,7 @@ export function fmt(v, label, compact = false) {
   if (v == null) return "–";
   if (isPct(label)) return `${v.toLocaleString("th-TH", { maximumFractionDigits: 1 })}%`;
   if (compact && Math.abs(v) >= 1e6) return `${(v / 1e6).toLocaleString("th-TH", { maximumFractionDigits: 1 })} ล้าน`;
-  if (compact && Math.abs(v) >= 1e3) return `${(v / 1e3).toLocaleString("th-TH", { maximumFractionDigits: 0 })} พัน`;
+  if (compact && Math.abs(v) >= 1e3) return `${(v / 1e3).toLocaleString("th-TH", { maximumFractionDigits: 1 })} พัน`;
   return v.toLocaleString("th-TH", { maximumFractionDigits: 2 });
 }
 const unitOf = (label) => (isPct(label) ? "%" : isBaht(label) ? "บาท" : (label || "").replace(/^.*?\(|\)$/g, ""));

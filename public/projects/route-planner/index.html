@@ -22,6 +22,8 @@
     <a href="#map" data-tab="map">แผนที่</a>
     <a href="#timeline" data-tab="timeline">ไทม์ไลน์</a>
     <a href="#orders" data-tab="orders">ออเดอร์ <span class="count" id="tabLate"></span></a>
+    <a href="#report" data-tab="report">รายงาน</a>
+    <a href="#ask" data-tab="ask">ถามข้อมูล</a>
     <a href="#fleet" data-tab="fleet">รถและสมมติฐาน</a>
   </nav>
   <div class="top-actions">
@@ -37,6 +39,8 @@
       <button type="button" data-action="chat-orders">อ่านออเดอร์จากแชทลูกค้า</button>
       <button type="button" data-action="import-csv">นำเข้าออเดอร์จาก CSV</button>
       <button type="button" data-action="print">พิมพ์ใบงานทุกคัน</button>
+      <button type="button" data-export="stops">ส่งออก CSV รายจุด</button>
+      <button type="button" data-export="vehicles">ส่งออก CSV รายคัน</button>
       <hr>
       <button type="button" data-action="reset">โหลดตัวอย่างใหม่</button>
     </div>
@@ -103,6 +107,41 @@
     </section>
   </section>
 
+  <!-- รายงาน -->
+  <section id="view-report" class="view" hidden>
+    <section class="card">
+      <div class="card-head"><h2>สรุปรายคัน</h2><p class="hint" id="reportHint"></p>
+        <div class="head-actions">
+          <button type="button" class="btn ghost small" data-export="stops">CSV รายจุด</button>
+          <button type="button" class="btn ghost small" data-export="vehicles">CSV รายคัน</button>
+          <button type="button" class="btn small" data-action="print">พิมพ์ใบงาน</button>
+        </div></div>
+      <div class="table-wrap"><table class="report-table" id="reportTable"></table></div>
+    </section>
+    <div class="grid" id="reportCharts"></div>
+    <section class="card">
+      <div class="card-head"><h2>จุดที่ต้องดูแล</h2><p class="hint">สาย ส่งไม่สำเร็จ ยังไม่ได้ลงรถ และรถถึงก่อนร้านเปิดรับนานตั้งแต่ 30 นาที · กดเลขที่เพื่อดูบนแผนที่</p></div>
+      <div id="reportProblems"></div>
+    </section>
+  </section>
+
+  <!-- ถามข้อมูล -->
+  <section id="view-ask" class="view" hidden>
+    <section class="card chat">
+      <div class="card-head">
+        <h2>ถามเรื่องแผนส่งของวันนี้</h2>
+        <span id="chatMode" class="hint">ออฟไลน์ · ไม่เสียค่า AI</span>
+      </div>
+      <form id="askForm">
+        <input id="question" maxlength="500" autocomplete="off" placeholder="เช่น จุดไหนสายบ้าง" aria-label="คำถาม" required>
+        <button id="askBtn" class="btn">ถาม</button>
+      </form>
+      <div class="chips" id="examples"></div>
+      <div id="conversation" aria-live="polite"></div>
+      <p class="hint chat-note" id="chatNote"></p>
+    </section>
+  </section>
+
   <!-- รถและสมมติฐาน -->
   <section id="view-fleet" class="view" hidden>
     <section class="card">
@@ -119,7 +158,7 @@
   </section>
 
   <footer class="foot">
-    ข้อมูลตัวอย่างเป็นเรื่องสมมติ (ร้าน นพเก้า ฟู้ดซัพพลาย ร้านค้า ผู้ติดต่อ และเบอร์โทรไม่มีอยู่จริง พิกัดสุ่มรอบย่านจริงเพื่อให้แผนที่ดูสมจริงเท่านั้น) · ข้อมูลอยู่ในเบราว์เซอร์นี้เท่านั้น ยกเว้นเมื่อเปิดโหมด AI ของผู้ช่วย ข้อความกับรายการรถ/ออเดอร์แบบย่อ (ไม่มีเบอร์โทร ผู้ติดต่อ ที่อยู่) จะถูกส่งไปให้ AI แปลและไม่ได้เก็บไว้<br>
+    ข้อมูลตัวอย่างเป็นเรื่องสมมติ (ร้าน นพเก้า ฟู้ดซัพพลาย ร้านค้า ผู้ติดต่อ และเบอร์โทรไม่มีอยู่จริง พิกัดสุ่มรอบย่านจริงเพื่อให้แผนที่ดูสมจริงเท่านั้น) · ข้อมูลอยู่ในเบราว์เซอร์นี้เท่านั้น ยกเว้นเมื่อเปิดโหมด AI ของผู้ช่วยหรือแท็บถามข้อมูล ข้อความกับรายการรถ/ออเดอร์แบบย่อ (ไม่มีเบอร์โทร ผู้ติดต่อ ที่อยู่ พิกัด ชื่อคนขับ) จะถูกส่งไปให้ AI และไม่ได้เก็บไว้<br>
     ระยะทางและเวลาเป็นค่าประมาณจากระยะเส้นตรง ไม่ใช่เส้นทางถนนหรือสภาพจราจรจริง · แผนที่ © ผู้ร่วมพัฒนา OpenStreetMap
   </footer>
 </main>

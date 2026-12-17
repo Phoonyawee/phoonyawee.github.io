@@ -12,6 +12,9 @@ import { parseChatOffline, draftChatOrders, chatSample, itemsLabel } from "./lib
 import { commandContext, chatContext } from "./lib/ai-prompts.js";
 import { maskContacts } from "./lib/thai-text.js";
 import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
+import { routeSnapshot, vehicleRows, problems, chartData, overview } from "./lib/insights.js";
+import { answerRoute, ROUTE_EXAMPLES } from "./lib/route-assistant.js";
+import { stopsCsv, vehiclesCsv } from "./lib/export.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -82,7 +85,7 @@ const etaDelta = (s) => (s && s.arrive - s.planned >= 3 ? `<small class="delta" 
 // ---------- เส้นทางหน้า ----------
 const route = () => {
   const [page, arg] = location.hash.replace(/^#/, "").split("/");
-  return { page: ["map", "timeline", "orders", "fleet"].includes(page) ? page : "map", arg: arg ? decodeURIComponent(arg) : null };
+  return { page: ["map", "timeline", "orders", "report", "ask", "fleet"].includes(page) ? page : "map", arg: arg ? decodeURIComponent(arg) : null };
 };
 let view = null, rows = [], rowById = new Map();
 function compute() {
@@ -102,7 +105,7 @@ function render() {
   renderBanner();
   renderSimBar(page);
   renderKpis();
-  ({ map: renderMap, timeline: renderTimeline, orders: renderOrders, fleet: renderFleet })[page](arg);
+  ({ map: renderMap, timeline: renderTimeline, orders: renderOrders, report: renderReport, ask: renderAsk, fleet: renderFleet })[page](arg);
 }
 window.addEventListener("hashchange", render);
 const dayText = () => new Date(`${state.date}T00:00:00+07:00`).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", weekday: "long", day: "numeric", month: "short", year: "numeric" });
@@ -183,9 +186,10 @@ function renderKpis() {
   const kpi = (label, value, unit, foot, title = "จัดตามลำดับ = ใส่ออเดอร์ตามลำดับเลขที่ลงรถคันแรกจนเต็มแล้วไปคันถัดไป (แบบที่ไม่มีระบบช่วย)") =>
     `<div class="card kpi" title="${esc(title)}"><span class="label">${label}</span><span class="value">${value}<small>${unit}</small></span><span class="foot">${foot}</span></div>`;
   const sum = W.simOn(state) ? W.simSummary(state, rows) : null;
+  const cost = p.routes.reduce((a, r) => a + Math.round(r.cost), 0); // ปัดรายคันก่อนรวม ให้ตรงกับหน้ารายงานและ CSV
   $("#kpis").innerHTML = [
     kpi("ระยะทางรวม", km(p.totals.km), "กม.", sv && sv.km > 0 ? `<span class="good-txt">สั้นลง ${sv.kmPct}%</span> จากจัดตามลำดับ` : "ประมาณจากระยะเส้นตรง"),
-    kpi("ต้นทุนวันนี้", baht(p.totals.cost), "บาท", sv && sv.cost > 0 ? `ประหยัด <b>${baht(sv.cost)}</b> บาท จากจัดตามลำดับ` : "ค่าน้ำมัน+สึกหรอ และค่าแรงคนขับ"),
+    kpi("ต้นทุนวันนี้", baht(cost), "บาท", sv && sv.cost > 0 ? `ประหยัด <b>${baht(Math.round(base.baseline.cost) - cost)}</b> บาท จากจัดตามลำดับ` : "ค่าน้ำมัน+สึกหรอ และค่าแรงคนขับ"),
     kpi("ถึงตรงช่วงที่ลูกค้าสะดวก", p.totals.onTimePct ?? "–", "%", late || un || fail
       ? `${ico("critical")}${[late && `สาย ${late}`, fail && `ไม่สำเร็จ ${fail}`, un && `ยังไม่ได้จัด ${un}`].filter(Boolean).join(" · ")}`
       : `${ico("good")}ไม่มีจุดสาย${sv?.baseLateStops ? ` (เดิมสาย ${sv.baseLateStops})` : ""}`),
@@ -829,6 +833,7 @@ function updateAiUi() {
   const pill = $("#aiPill");
   pill.className = `pill ${ai.active ? "on" : "off"}`;
   pill.textContent = ai.active ? `AI · ${modelName(ai.model)}${ai.status ? ` · ${remainingText(ai.status)}` : ""}` : "โหมดออฟไลน์";
+  updateChatMode();
   $("#asstMode").textContent = ai.active ? `แปลด้วย ${modelName(ai.model)}` : "แปลแบบออฟไลน์";
   $("#asstNote").textContent = asstMode === "command"
     ? (ai.active
@@ -1074,6 +1079,165 @@ $("#aiForm").addEventListener("submit", async (e) => {
 });
 updateAiUi();
 ai.checkStatus();
+
+// ---------- รายงาน ----------
+// ตัวเลขมาจาก routeSnapshot (lib/insights.js) ชุดเดียวกับแชทถามข้อมูลและ MCP server
+function renderReport() {
+  destroyIn($("#reportCharts"));
+  const snap = routeSnapshot(state);
+  if (!snap.planned) {
+    $("#reportHint").textContent = "ยังไม่ได้จัดเส้นทาง";
+    $("#reportTable").innerHTML = ""; $("#reportCharts").innerHTML = ""; $("#reportProblems").innerHTML = "";
+    return;
+  }
+  const o = overview(snap);
+  $("#reportHint").textContent = `${o.vehicles_used}/${o.vehicles_total} คัน · ${o.orders} ออเดอร์ · ต้นทุน = ค่าน้ำมัน+สึกหรอ (กม.) + ค่าแรง (ออกจนกลับคลัง)${W.isStale(state) ? " · ข้อมูลเปลี่ยนหลังจัดเส้นทาง" : ""}`;
+  const vr = vehicleRows(snap);
+  const used = vr.filter((v) => v.stops);
+  const sum = (k) => used.reduce((a, v) => a + (v[k] ?? 0), 0);
+  const badge = (v) => (v.status === "ใช้งาน" ? "" : ` <small class="${v.status === "แจ้งเสีย" ? "bad-txt" : "muted"}">${esc(v.status)}</small>`);
+  const issue = (v) => [v.late && `สาย ${v.late}`, v.failed && `ไม่สำเร็จ ${v.failed}`, v.overtime_min && `เกินเวลา ${mins(v.overtime_min)}`].filter(Boolean).join(" · ");
+  const row = (v) => `<tr><th class="left" scope="row"><span class="dot" style="--c:var(${vColorVar(v.id)})"></span>${esc(v.name)}${badge(v)}<small class="sub">${esc(v.type)}</small></th>
+    <td>${v.stops || "–"}</td><td>${v.stops ? km(v.km) : "–"}</td>
+    <td>${v.stops ? `${num(v.load_kg)} <small class="muted">/ ${num(v.capacity_kg)}</small><span class="meter"><span style="width:${Math.min(100, v.load_pct)}%"></span></span>` : "–"}</td>
+    <td>${v.stops ? `${v.depart}–${v.return}` : "–"}</td>
+    <td class="left">${issue(v) ? `<span class="bad-txt">${esc(issue(v))}</span>` : v.stops ? '<span class="muted">–</span>' : ""}</td>
+    <td>${v.stops ? baht(v.fuel_cost) : "–"}</td><td>${v.stops ? baht(v.wage_cost) : "–"}</td><td><b>${v.stops ? baht(v.cost) : "–"}</b></td><td>${v.cost_per_stop != null ? baht(v.cost_per_stop) : "–"}</td></tr>`;
+  const stops = sum("stops");
+  $("#reportTable").innerHTML = `<thead><tr><th class="left">รถ</th><th>จุด</th><th>กม.</th><th>บรรทุก (กก.)</th><th>ออก–กลับคลัง</th><th class="left">ปัญหา</th><th>น้ำมัน+สึกหรอ</th><th>ค่าแรง</th><th>ต้นทุน (บาท)</th><th>บาท/จุด</th></tr></thead>
+    <tbody>${vr.map(row).join("")}</tbody>
+    <tfoot><tr><th class="left" scope="row">รวม</th><td>${stops}</td><td>${km(sum("km"))}</td><td>${num(sum("load_kg"))}</td><td></td><td class="left">${o.unassigned ? `<span class="bad-txt">ยังไม่ได้ลงรถ ${o.unassigned}</span>` : ""}</td>
+      <td>${baht(sum("fuel_cost"))}</td><td>${baht(sum("wage_cost"))}</td><td><b>${baht(sum("cost"))}</b></td><td>${stops ? baht(sum("cost") / stops) : "–"}</td></tr></tfoot>`;
+
+  registerEntities(state.vehicles.map((v) => v.name));
+  const charts = [
+    ["stacked_bar", "ต้นทุนของแต่ละคัน", "vehicle_cost"],
+    ["stacked_bar", "จุดส่งของแต่ละคัน แยกตามสถานะ", "vehicle_stops"],
+    ["stacked_bar", "ออเดอร์แยกตามช่วงรับของ", "window"],
+    ["horizontal_bar", "ย่านที่มีออเดอร์มากสุด", "district"],
+  ];
+  $("#reportCharts").innerHTML = "";
+  $("#reportCharts").append(...charts.map(([type, title, src]) => chartCard({ type, title, ...chartData(snap, src), integer: src !== "vehicle_cost" })));
+
+  const p = problems(snap);
+  const link = (r) => `<a href="#map/${esc(r.id)}">${esc(r.id)}</a>`;
+  const group = (level, title, list, text) => (list.length ? `<div class="prob-group"><h3>${ico(level)}${title} <span class="muted">${list.length}</span></h3><ul>${list.map((r) => `<li>${link(r)} ${esc(r.shop)} <span class="muted">${esc(r.district)}</span> · ${text(r)}</li>`).join("")}</ul></div>` : "");
+  const html = [
+    group("critical", "คาดว่าจะสาย", p.late, (r) => `${esc(r.vehicle)} ลำดับ ${r.seq} ถึง ${esc(r.eta)} <b class="bad-txt">สาย ${mins(r.late_min)}</b> <span class="muted">(${esc(r.window)})</span>`),
+    group("critical", "ส่งไม่สำเร็จ", p.failed, (r) => `${esc(r.vehicle)} ลำดับ ${r.seq}`),
+    group("warning", "ยังไม่ได้ลงรถ", p.unassigned, (r) => `${num(r.kg)} กก. <span class="muted">${esc(r.reason ?? "")}</span>`),
+    group("info", "ถึงก่อนร้านเปิดรับ ต้องรอนาน", p.long_wait, (r) => `${esc(r.vehicle)} ถึง ${esc(r.eta)} รอ ${mins(r.wait_min)} <span class="muted">(${esc(r.window)})</span>`),
+  ].join("");
+  $("#reportProblems").innerHTML = html || `<p class="ok-line">${ico("good")}ทุกจุดถึงภายในช่วงที่ลูกค้าสะดวก ไม่มีออเดอร์ตกค้าง</p>`;
+}
+
+// ---------- ส่งออก CSV ----------
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-export]");
+  if (!b) return;
+  $(".menu").removeAttribute("open");
+  const snap = routeSnapshot(state);
+  if (!snap.planned) { toast("ยังไม่ได้จัดเส้นทาง", "warning"); return; }
+  if (b.dataset.export === "stops") {
+    download(`route-stops-${state.date}.csv`, stopsCsv(snap));
+    toast(`ส่งออก ${snap.orders.length} ออเดอร์แล้ว (ไม่มีเบอร์โทร ผู้ติดต่อ ที่อยู่)`);
+  } else {
+    download(`route-vehicles-${state.date}.csv`, vehiclesCsv(snap));
+    toast(`ส่งออกสรุป ${snap.vehicles.length} คันแล้ว`);
+  }
+});
+
+// ---------- ถามข้อมูล ----------
+// ปกติตอบแบบออฟไลน์ (lib/route-assistant.js) พิมพ์คีย์เวิร์ดหรือเปิดโหมด AI เพื่อให้ Claude ตอบผ่าน Route MCP server
+// โหมด AI ส่ง routeSnapshot ไปพร้อมคำถาม (ไม่มีเบอร์โทร ผู้ติดต่อ ที่อยู่ พิกัด ชื่อคนขับ) backend ใช้แล้วทิ้ง ไม่เก็บ
+const chatHistory = [];
+function renderAsk() { updateChatMode(); }
+function updateChatMode() {
+  $("#chatMode").textContent = ai.active ? "AI จริง · วิเคราะห์ผ่าน MCP server" : "ออฟไลน์ · ไม่เสียค่า AI";
+  $("#chatNote").textContent = ai.active
+    ? "โหมด AI ส่งแผนส่งของแบบย่อไปกับคำถาม (เลขที่ ชื่อร้าน ย่าน สินค้า เวลา รถ ต้นทุน) ไม่ส่งเบอร์โทร ผู้ติดต่อ ที่อยู่ พิกัด และชื่อคนขับ ไม่ได้เก็บไว้ AI ตอบและแนะนำได้ แต่แก้แผนไม่ได้ ใช้โควตาเดียวกับผู้ช่วย"
+    : "โหมดออฟไลน์ตอบคำถามที่พบบ่อยด้วยสคริปต์จากข้อมูลบนหน้านี้ อยากถามแบบอิสระให้ AI วิเคราะห์ พิมพ์คีย์เวิร์ดในช่องถาม หรือกดปุ่มโหมดด้านบน";
+}
+$("#examples").innerHTML = ROUTE_EXAMPLES.map((q) => `<button type="button">${esc(q)}</button>`).join("");
+$("#examples").addEventListener("click", (e) => {
+  if (e.target.tagName !== "BUTTON") return;
+  $("#question").value = e.target.textContent;
+  $("#askForm").requestSubmit();
+});
+/** ข้อความคำตอบ: **ตัวหนา** และลิงก์เลขที่ออเดอร์ที่มีอยู่จริง */
+function richText(t) {
+  const ids = new Set(state.orders.map((o) => o.id));
+  return esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(?<![\w-])(SO-\d{4})(?![\w-])/g, (m) => (ids.has(m) ? `<a href="#map/${m}">${m}</a>` : m));
+}
+function bubble(cls, html) {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.innerHTML = html;
+  $("#conversation").append(el);
+  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  return el;
+}
+function showAnswer(el, res, stepsLabel, tag) {
+  el.className = "msg-a";
+  el.innerHTML = `${tag ? `<div class="mode-tag">${esc(tag)}</div>` : ""}<div class="text">${richText(res.answer)}</div>`;
+  if (res.charts?.length) {
+    const box = document.createElement("div");
+    box.className = "charts";
+    registerEntities(state.vehicles.map((v) => v.name));
+    box.append(...res.charts.map((c) => chartCard({ ...c, integer: c.integer ?? !/บาท|กม\.|%/.test(c.metric_label || "") })));
+    el.append(box);
+  }
+  if (res.steps?.length) {
+    const steps = res.steps.map((x) => `<li><b>${esc(x.tool)}</b> <code>${esc(JSON.stringify(x.input))}</code></li>`).join("");
+    el.insertAdjacentHTML("beforeend", `<details class="steps"><summary>${stepsLabel} ${res.steps.length} ครั้ง</summary><ol>${steps}</ol></details>`);
+  }
+}
+const OFFLINE_TAG = "ออฟไลน์ · ตอบด้วยสคริปต์จากข้อมูลบนหน้านี้ ไม่ได้เรียก AI";
+const answerOffline = (el, q, note) => showAnswer(el, answerRoute(q, routeSnapshot(state)), "สคริปต์คำนวณ", note ? `${note} · ${OFFLINE_TAG}` : OFFLINE_TAG);
+
+$("#askForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("#question").value.trim();
+  if (!q || $("#askBtn").disabled) return;
+  bubble("msg-q", esc(q));
+  $("#question").value = "";
+  $("#askBtn").disabled = true;
+  try {
+    if (await ai.isKeyword(q)) {
+      if (ai.active) { bubble("msg-a", `<div class="text">เปิดโหมด AI อยู่แล้ว (${esc(remainingText(ai.status))}) พิมพ์คำถามได้เลย</div>`); return; }
+      const el = bubble("msg-a", `<div class="text thinking">กำลังเชื่อมต่อ AI (ถ้าเซิร์ฟเวอร์หลับอยู่ อาจใช้เวลาเกือบ 1 นาที)</div>`);
+      const r = await ai.unlock(q);
+      if (!r.ok) { el.className = "msg-a error"; el.innerHTML = `<div class="text">${esc(r.message)}</div>`; return; }
+      el.innerHTML = `<div class="text">เปิดโหมด AI จริงแล้ว: <strong>${esc(modelName(ai.model))}</strong> ตอบผ่าน Route MCP server
+${esc(remainingText(ai.status))} ใช้โควตาเดียวกับผู้ช่วยสั่งงาน</div>`;
+      return;
+    }
+    if (!ai.active) return answerOffline(bubble("msg-a", ""), q);
+
+    const el = bubble("msg-a", `<div class="text thinking">AI กำลังดูแผนส่งของ</div>`);
+    const r = await ai.ask("/api/route/ask", { question: q, history: chatHistory, snapshot: routeSnapshot(state) });
+    if (r.ok) {
+      showAnswer(el, r.data, "AI เรียก MCP tools", `${modelName(r.data.model || ai.model)} · ${remainingText(r.data.quota)}`);
+      chatHistory.push({ role: "user", text: q }, { role: "assistant", text: r.data.answer });
+      if (chatHistory.length > 6) chatHistory.splice(0, chatHistory.length - 6);
+    } else if (r.full) {
+      chatHistory.length = 0;
+      answerOffline(el, q, r.error);
+    } else {
+      el.className = "msg-a error";
+      el.innerHTML = `<div class="text">${esc(r.error)}</div>`;
+    }
+  } finally {
+    $("#askBtn").disabled = false;
+  }
+});
 
 // ---------- ปุ่มคำสั่ง ----------
 function runOptimize() {
