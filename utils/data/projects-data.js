@@ -1,5 +1,16 @@
 export const projectsData = [
   {
+    id: 11,
+    name: "Truck Loader",
+    description:
+      "A 3D puzzle game about loading a delivery truck. Turn and flip each box, stack it where it fits, and try to get every box on board. Boxes need support underneath and can't go above the roof. Five levels, from a small pickup to a 6-wheel truck, and every level has at least one way to fit everything. Works with a mouse, keyboard or touch screen.",
+    tools: ["JavaScript", "Three.js", "WebGL", "Algorithms", "Game"],
+    role: "Game Developer",
+    code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/public/projects/truck-loader",
+    demo: "/projects/truck-loader/",
+    image: "/image/truck-loader.png",
+  },
+  {
     id: 10,
     name: "AI Delivery Route Planner",
     description:

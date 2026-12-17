@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Truck Loader · เกมจัดของขึ้นรถ</title>
+<meta name="description" content="เกมปริศนา 3 มิติ จัดกล่องสินค้าลงท้ายรถให้เต็มที่สุด หมุน พลิก และซ้อนกล่องตามกติกา เล่นบนเบราว์เซอร์ได้ทั้งคอมและมือถือ ข้อมูลร้านและสินค้าเป็นเรื่องสมมติ">
+<link rel="preload" href="fonts/noto-sans-thai-thai.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three-lite": "./vendor/three/three-lite.min.js" } }</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div>
+      <h1>Truck Loader</h1>
+      <p class="sub"><b id="levelLabel"></b> <span class="tag sample">ข้อมูลสมมติ</span></p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button type="button" class="btn ghost" data-action="levels">เลือกด่าน</button>
+    <button type="button" class="btn ghost" data-action="help">วิธีเล่น</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="stage-card" aria-label="ท้ายรถ 3 มิติ">
+    <div id="stage" tabindex="0" aria-describedby="stageHint"></div>
+    <div class="cam-btns" role="group" aria-label="มุมกล้อง">
+      <button type="button" class="chip" data-cam="angle">มุมเฉียง</button>
+      <button type="button" class="chip" data-cam="top">มองจากบน</button>
+      <button type="button" class="chip" data-cam="door">มองจากท้ายรถ</button>
+    </div>
+    <div class="hold-bar" id="holdBar" hidden>
+      <span class="hold-name" id="holdName"></span>
+      <button type="button" class="btn ghost small" data-action="rotate" title="หมุนรอบแกนตั้ง (R)">หมุน <kbd>R</kbd></button>
+      <button type="button" class="btn ghost small" data-action="tip" title="พลิกตะแคง (T)">พลิก <kbd>T</kbd></button>
+      <button type="button" class="btn small" data-action="drop" id="dropBtn" title="วางกล่อง (Enter)">วาง <kbd>Enter</kbd></button>
+      <button type="button" class="btn ghost small" data-action="cancel" title="วางคืนในรายการ (Esc)">ยกเลิก</button>
+    </div>
+    <p class="stage-hint" id="stageHint">ลากเพื่อหมุนมุมกล้อง · เลื่อนลูกกลิ้งหรือบีบนิ้วเพื่อซูม</p>
+    <div class="webgl-error" id="webglError" hidden>เบราว์เซอร์นี้แสดงภาพ 3 มิติ (WebGL) ไม่ได้ ลองเปิดด้วย Chrome, Edge, Safari หรือ Firefox รุ่นใหม่</div>
+  </section>
+
+  <aside class="panel">
+    <section class="card">
+      <div class="progress-head">
+        <div><span class="label">ขึ้นรถแล้ว</span><b class="big num" id="loadedText"></b></div>
+        <div class="stars" id="stars" role="img"></div>
+      </div>
+      <div class="bar" aria-hidden="true"><span id="barFill"></span><i style="left:75%"></i><i style="left:90%"></i></div>
+      <p class="hint num" id="fillText"></p>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+      <div class="row">
+        <button type="button" class="btn ghost small" data-action="undo" id="undoBtn">ย้อนกลับ</button>
+        <button type="button" class="btn ghost small" data-action="reset">เริ่มด่านนี้ใหม่</button>
+      </div>
+    </section>
+    <section class="card tray-card">
+      <div class="card-head"><h2>กล่องที่รอขึ้นรถ</h2><span class="hint" id="trayCount"></span></div>
+      <p class="hint" id="levelIntro"></p>
+      <div class="tray" id="tray" role="list"></div>
+    </section>
+  </aside>
+</main>
+
+<footer class="foot">
+  เกมนี้ใช้ข้อมูลสมมติ (ร้าน นพเก้า ฟู้ดซัพพลาย และสินค้าไม่มีอยู่จริง) · ความคืบหน้าเก็บในเบราว์เซอร์นี้เท่านั้น ·
+  1 ช่องของตาราง = 10 ซม. · กติกาใช้ตารางแทนฟิสิกส์จริง: กล่องต้องมีของรองรับใต้ฐานอย่างน้อย 70%
+</footer>
+
+<dialog id="levelDlg" class="dlg" aria-labelledby="levelDlgTitle">
+  <div class="dlg-head"><h2 id="levelDlgTitle">เลือกด่าน</h2><button type="button" class="x" data-close aria-label="ปิด">×</button></div>
+  <p class="hint">ได้อย่างน้อย 1 ดาว จะปลดล็อกด่านถัดไป</p>
+  <ol class="level-list" id="levelList"></ol>
+</dialog>
+
+<dialog id="helpDlg" class="dlg" aria-labelledby="helpTitle">
+  <div class="dlg-head"><h2 id="helpTitle">วิธีเล่น</h2><button type="button" class="x" data-close aria-label="ปิด">×</button></div>
+  <ol class="help">
+    <li><b>เลือกกล่อง</b> จากรายการด้านขวา (บนมือถืออยู่ด้านล่าง)</li>
+    <li><b>เล็งตำแหน่ง</b> ชี้เมาส์หรือแตะบนท้ายรถ กล่องจะหย่อนลงไปอยู่บนของที่สูงที่สุดใต้กล่อง กรอบสีเขียว = วางได้ สีแดง = วางไม่ได้ (มีบอกเหตุผล)</li>
+    <li><b>หมุน/พลิก</b> ด้วยปุ่ม หรือกด <kbd>R</kbd> หมุน <kbd>T</kbd> พลิกตะแคง ลูกศรเลื่อนทีละช่อง</li>
+    <li><b>วาง</b> คลิก หรือกดปุ่ม "วาง" / <kbd>Enter</kbd></li>
+    <li>คลิกกล่องบนรถเพื่อยกกลับมาจัดใหม่ (ยกได้เฉพาะกล่องที่ไม่มีอะไรทับ)</li>
+  </ol>
+  <p><b>กติกา</b> กล่องต้องอยู่ในรถทั้งหมด ไม่สูงเกินหลังคา และมีของหรือพื้นรถรองรับใต้ฐานอย่างน้อย 70%</p>
+  <p><b>ดาว</b> ★ ขึ้นรถได้ 75% ของปริมาตรกล่อง · ★★ 90% · ★★★ ครบทุกกล่อง (ทุกด่านมีวิธีจัดให้ครบ)</p>
+  <div class="row end"><button type="button" class="btn" data-close>เริ่มเล่น</button></div>
+</dialog>
+
+<dialog id="doneDlg" class="dlg" aria-labelledby="doneTitle">
+  <h2 id="doneTitle">ครบทุกกล่องแล้ว!</h2>
+  <p class="done-stars" aria-label="3 ดาว">★★★</p>
+  <p id="doneText"></p>
+  <div class="row end">
+    <button type="button" class="btn ghost" data-close>ดูท้ายรถ</button>
+    <button type="button" class="btn" data-action="next" id="nextBtn">ด่านถัดไป</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
