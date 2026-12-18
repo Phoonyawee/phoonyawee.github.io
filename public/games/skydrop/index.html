@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#1b2b3a">
+  <meta name="description" content="SKYDROP — เกม battle royale สามมิติแนวการ์ตูน กระโดดร่มลงเกาะร้าง เก็บของ แล้วเอาตัวรอดเป็นคนสุดท้าย เล่นบนมือถือและคอมได้ในเบราว์เซอร์">
+  <title>SKYDROP — ร่มดิ่งเกาะร้าง</title>
+  <link rel="preload" href="fonts/noto-sans-thai-thai.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">{ "imports": { "three-sky": "./vendor/three/three-sky.min.js" } }</script>
+</head>
+<body>
+  <canvas id="view" aria-label="ฉากเกม"></canvas>
+
+  <div id="hud" hidden>
+    <div class="top-left">
+      <div class="pill"><b id="alive">20</b> คนที่เหลือ</div>
+      <div class="pill"><b id="kills">0</b> ล้มคู่แข่ง</div>
+      <div class="pill dim" id="islandNo"></div>
+    </div>
+    <div class="top-center"><div id="zoneText" class="pill"></div></div>
+    <div class="top-right">
+      <canvas id="minimap" width="300" height="300" aria-label="แผนที่"></canvas>
+      <ul id="feed" aria-live="polite"></ul>
+    </div>
+    <div id="cross"></div>
+    <div id="prompt"></div>
+    <div id="warn" hidden>อยู่นอกวง! วิ่งเข้าวงสีฟ้า</div>
+    <div id="healBar" hidden><i></i><span>กำลังพันแผล…</span></div>
+    <div class="bottom">
+      <div class="bars">
+        <div class="bar armor" title="เสื้อเกราะ"><i id="armorBar"></i></div>
+        <div class="bar hp" title="พลังชีวิต"><i id="hpBar"></i><span id="hpText">100</span></div>
+      </div>
+    </div>
+    <div class="weapon">
+      <b id="wName">มือเปล่า</b>
+      <span id="wAmmo"></span>
+      <span id="bandages"></span>
+    </div>
+    <div id="toast" role="status"></div>
+    <div id="flash"></div>
+  </div>
+
+  <div id="touch">
+    <div class="joy"><div class="knob"></div></div>
+    <button class="btn fire" data-act="fire">ยิง</button>
+    <button class="btn jump" data-act="jump">กระโดด</button>
+    <button class="btn reload" data-act="reload">รีโหลด</button>
+    <button class="btn heal" data-act="heal">พันแผล</button>
+    <button class="btn pickup" data-act="pickup" hidden>เก็บ</button>
+  </div>
+
+  <section id="title" class="screen">
+    <div class="card">
+      <p class="badge">เกมต้นฉบับ · เล่นออฟไลน์กับบอท</p>
+      <h1>SKYDROP</h1>
+      <p class="sub">ร่มดิ่งเกาะร้าง</p>
+      <p>กระโดดร่มลงเกาะ เก็บอาวุธและของ หลบวงสีฟ้าที่หดลงเรื่อยๆ แล้วเป็นคนสุดท้ายที่ยืนอยู่จาก 20 คน</p>
+      <button id="startBtn" class="primary">เริ่มเกม</button>
+      <p class="ctrl" id="ctrlText"></p>
+      <p class="note">ภาพการ์ตูน ไม่มีเลือด · คู่แข่งทั้งหมดเป็นบอท (ชื่อสมมติ) · แนะนำให้ถือมือถือแนวนอน</p>
+      <a class="back" href="/#products">← กลับหน้าพอร์ต</a>
+    </div>
+  </section>
+
+  <section id="end" class="screen" hidden>
+    <div class="card">
+      <h2 id="endTitle">จบเกมแล้ว</h2>
+      <div class="rank"><b id="endRank">#1</b><span id="endOf">จาก 20 คน</span></div>
+      <div class="stats">
+        <div><b id="endKills">0</b><span>ล้มคู่แข่ง</span></div>
+        <div><b id="endTime">0:00</b><span>เวลารอด</span></div>
+      </div>
+      <button id="againBtn" class="primary">เล่นอีกครั้ง (เกาะใหม่)</button>
+      <a class="back" href="/#products">← กลับหน้าพอร์ต</a>
+    </div>
+  </section>
+
+  <section id="pause" class="screen" hidden>
+    <div class="card small"><h2>หยุดชั่วคราว</h2><p>คลิกที่จอเพื่อเล่นต่อ</p></div>
+  </section>
+
+  <div id="rotate"><div>📱↻<p>หมุนมือถือเป็นแนวนอนเพื่อเล่น</p></div></div>
+
+  <noscript><p class="noscript">เกมนี้ต้องเปิด JavaScript</p></noscript>
+  <script type="module" src="game.js"></script>
+</body>
+</html>

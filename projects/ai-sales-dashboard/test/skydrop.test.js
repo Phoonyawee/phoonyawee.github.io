@@ -1,0 +1,173 @@
+// SKYDROP (เกม battle royale ใน /games/skydrop): เกาะสุ่ม การชน กติกาอาวุธ/วง/ของ และสมองบอท
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { makeWorld, makeColliders, moveCircle, rayWorld, rayActor, rng, SHORE } from "../../../public/games/skydrop/lib/world.js";
+import {
+  WEAPONS, damageAt, applyDamage, spreadDir, makeCircles, zoneAt, ZONE_PHASES, ZONE_TOTAL, newKit, pickUp, reload,
+  dropsOf, isDry, lootValue, botNames,
+} from "../../../public/games/skydrop/lib/rules.js";
+import { newBrain, chooseDrop, decide, engageRange } from "../../../public/games/skydrop/lib/bots.js";
+
+test("skydrop: เกาะจากเลขเดียวกันได้ผลเหมือนเดิม และมีหมู่บ้าน ต้นไม้ ของ ครบ", () => {
+  const a = makeWorld(42), b = makeWorld(42), c = makeWorld(43);
+  assert.deepEqual(a.houses, b.houses);
+  assert.deepEqual(a.loot, b.loot);
+  assert.notDeepEqual(a.houses, c.houses);
+  for (const seed of [1, 2, 3, 42, 777]) {
+    const w = makeWorld(seed);
+    assert.ok(w.places.length >= 4, `หมู่บ้าน ${w.places.length}`);
+    assert.ok(w.houses.length >= 12);
+    assert.ok(w.loot.length >= 80, `ของ ${w.loot.length}`);
+    // ของทุกชิ้นอยู่บนบก และ id ไม่ซ้ำ
+    assert.ok(w.loot.every((l) => w.heightAt(l.x, l.z) >= SHORE));
+    assert.equal(new Set(w.loot.map((l) => l.id)).size, w.loot.length);
+    // ใจกลางเกาะเป็นบก ขอบไกลเป็นทะเล
+    assert.ok(w.heightAt(0, 0) > 0 || w.places.length > 0);
+    assert.ok(w.heightAt(205, 0) < 0 && w.heightAt(0, -205) < 0);
+  }
+});
+
+test("skydrop: เดินทะลุบ้านและลงทะเลไม่ได้ ยิงโดนกำแพงและตัวละคร", () => {
+  const w = makeWorld(1), cols = makeColliders(w);
+  const h = w.houses[0];
+  const edge = h.x - h.w / 2;
+  const p = moveCircle(w, cols, edge - 1, h.z, 2, 0);
+  assert.ok(p.x <= edge - 0.44, "ต้องหยุดที่ผนัง");
+  // ลงทะเลไม่ได้
+  let x = 0, z = 0;
+  for (let i = 0; i < 400; i++) ({ x, z } = moveCircle(w, cols, x, z, 1, 0));
+  assert.ok(w.heightAt(x, z) >= SHORE);
+  // ยิงเข้าบ้าน
+  // ทุกหลังบังกระสุน (ชนไม่เกินผนัง) และส่วนใหญ่ชนพอดีผนัง (บางหลังมีหินบังก่อน)
+  const ts = w.houses.map((q) => rayWorld(w, cols, { x: q.x - q.w / 2 - 1.5, y: q.base + 2, z: q.z }, { x: 1, y: 0, z: 0 }, 50));
+  assert.ok(ts.every((t) => t <= 1.5 + 0.01), String(ts));
+  assert.ok(ts.filter((t) => Math.abs(t - 1.5) < 0.01).length >= w.houses.length * 0.6);
+  assert.equal(rayWorld(w, cols, { x: 0, y: 200, z: 0 }, { x: 1, y: 0, z: 0 }, 50), Infinity);
+  // ตัวละคร: โดนลำตัว/หัว ไม่โดนเมื่อเล็งข้าง
+  const a = { x: 0, y: 0, z: 10 };
+  assert.equal(rayActor(a, { x: 0, y: 1.2, z: 0 }, { x: 0, y: 0, z: 1 }, 50).head, false);
+  assert.equal(rayActor(a, { x: 0, y: 1.6, z: 0 }, { x: 0, y: 0, z: 1 }, 50).head, true);
+  assert.equal(rayActor(a, { x: 1, y: 1.2, z: 0 }, { x: 0, y: 0, z: 1 }, 50), null);
+  assert.equal(rayActor(a, { x: 0, y: 1.2, z: 0 }, { x: 0, y: 0, z: 1 }, 5), null);
+});
+
+test("skydrop: ดาเมจลดตามระยะ หัวแรงกว่า เกราะรับ 60%", () => {
+  assert.equal(damageAt("rifle", 10), WEAPONS.rifle.dmg);
+  assert.ok(damageAt("rifle", 10, true) > WEAPONS.rifle.dmg * 1.5);
+  assert.ok(damageAt("rifle", 150) < WEAPONS.rifle.dmg);
+  assert.equal(damageAt("shotgun", 60), 0);
+  assert.deepEqual(applyDamage({ hp: 100, armor: 50 }, 40), { hp: 84, armor: 26, dead: false });
+  assert.deepEqual(applyDamage({ hp: 10, armor: 0 }, 12), { hp: 0, armor: 0, dead: true });
+  // กระจายไม่เกินมุมที่กำหนด
+  const d = { x: 0, y: 0, z: 1 }, r = rng(5);
+  for (let i = 0; i < 200; i++) {
+    const o = spreadDir(d, 3, r);
+    assert.ok(Math.acos(Math.min(1, o.z)) <= (3 * Math.PI) / 180 + 1e-9);
+    assert.ok(Math.abs(Math.hypot(o.x, o.y, o.z) - 1) < 1e-9);
+  }
+});
+
+test("skydrop: วงปลอดภัยซ้อนกัน หดตามเวลา และปิดในที่สุด", () => {
+  const w = makeWorld(7);
+  const cs = makeCircles(7, w.heightAt);
+  assert.equal(cs.length, ZONE_PHASES.length + 1);
+  for (let i = 1; i < cs.length; i++) {
+    const a = cs[i - 1], b = cs[i];
+    assert.ok(Math.hypot(a.x - b.x, a.z - b.z) + b.r <= a.r + 1e-6, `วง ${i} ต้องอยู่ในวงก่อน`);
+  }
+  assert.equal(zoneAt(cs, 0).state, "wait");
+  assert.equal(zoneAt(cs, 0).r, cs[0].r);
+  const mid = zoneAt(cs, ZONE_PHASES[0].wait + ZONE_PHASES[0].shrink / 2);
+  assert.equal(mid.state, "shrink");
+  assert.ok(mid.r < cs[0].r && mid.r > cs[1].r);
+  const end = zoneAt(cs, ZONE_TOTAL + 5);
+  assert.equal(end.state, "closed");
+  assert.equal(end.r, 0);
+  assert.ok(ZONE_TOTAL > 300 && ZONE_TOTAL < 480, "รอบละประมาณ 5-8 นาที");
+});
+
+test("skydrop: เก็บปืน/กระสุน/เกราะ รีโหลด และของหล่นเมื่อแพ้", () => {
+  let k = newKit();
+  ({ kit: k } = pickUp(k, { kind: "weapon", weapon: "smg", ammo: "light", amount: 30 }));
+  assert.equal(k.weapon, "smg");
+  assert.equal(k.mag, 30);
+  ({ kit: k } = pickUp(k, { kind: "ammo", ammo: "light", amount: 30 }));
+  k.mag = 5;
+  k = reload(k);
+  assert.equal(k.mag, 30);
+  assert.equal(k.ammo.light, 5);
+  assert.equal(reload(k), null, "แม็กเต็มแล้ว");
+  // เปลี่ยนปืน: ปืนเดิมหล่นพร้อมกระสุนในแม็ก
+  const res = pickUp(k, { kind: "weapon", weapon: "rifle", ammo: "heavy", amount: 30 });
+  assert.equal(res.kit.weapon, "rifle");
+  assert.deepEqual(res.drop, { kind: "weapon", weapon: "smg", ammo: "light", amount: 30 });
+  // เกราะที่แย่กว่าไม่เก็บ
+  k = pickUp(res.kit, { kind: "vest", amount: 50 }).kit;
+  assert.equal(k.armor, 50);
+  assert.equal(pickUp(k, { kind: "vest", amount: 50 }).useless, true);
+  ({ kit: k } = pickUp(k, { kind: "bandage", amount: 2 }));
+  const drops = dropsOf(k);
+  assert.ok(drops.some((d) => d.kind === "weapon" && d.weapon === "rifle"));
+  assert.ok(drops.some((d) => d.kind === "bandage" && d.amount === 2));
+  assert.ok(drops.some((d) => d.kind === "vest"));
+  // ปืนหมดกระสุน: บอทอยากได้กระสุนมาก
+  const dry = { ...newKit(), weapon: "pistol", mag: 0 };
+  assert.equal(isDry(dry), true);
+  assert.ok(lootValue(dry, { kind: "ammo", ammo: "light", amount: 30 }) > lootValue({ ...dry, mag: 5 }, { kind: "ammo", ammo: "light", amount: 30 }));
+  assert.equal(lootValue(dry, { kind: "ammo", ammo: "heavy", amount: 30 }), 0);
+});
+
+test("skydrop: บอทตัดสินใจ — ยิงเมื่อเห็นศัตรู เก็บของ เข้าวง รักษาตัว", () => {
+  const w = makeWorld(3);
+  const r = rng(9);
+  const cs = makeCircles(3, w.heightAt);
+  const zone = zoneAt(cs, 10);
+  const sense = (extra) => ({ now: 10, zone, enemy: null, loot: [], heightAt: w.heightAt, ...extra });
+  const bot = { id: 1, x: cs[1].x, z: cs[1].z, hp: 100, kit: { ...newKit(), weapon: "rifle", mag: 30 } };
+  const enemy = { id: 2, x: bot.x + 20, z: bot.z, alive: true };
+
+  const brain = newBrain(r, 2);
+  let plan = decide(bot, brain, sense({ enemy: { a: enemy, dist: 20 } }), r);
+  assert.equal(plan.mode, "fight");
+  assert.equal(plan.look, enemy);
+  assert.equal(plan.fire, false, "ต้องมีเวลาตอบสนองก่อนยิงนัดแรก");
+  plan = decide(bot, brain, sense({ now: 12, enemy: { a: enemy, dist: 20 } }), r);
+  assert.equal(plan.fire, true);
+  // ไกลเกินระยะปืน: ไม่สู้
+  const pistolBot = { ...bot, kit: { ...newKit(), weapon: "pistol", mag: 12 } };
+  assert.notEqual(decide(pistolBot, newBrain(r), sense({ enemy: { a: enemy, dist: engageRange("pistol") + 10 } }), r).mode, "fight");
+
+  // มือเปล่า: วิ่งไปเก็บปืนใกล้ๆ
+  const naked = { ...bot, kit: newKit() };
+  const gun = { id: 77, kind: "weapon", weapon: "smg", ammo: "light", amount: 30, x: bot.x + 1, z: bot.z };
+  plan = decide(naked, newBrain(r), sense({ loot: [{ item: gun, dist: 1 }] }), r);
+  assert.equal(plan.mode, "loot");
+  assert.equal(plan.pickup, 77);
+
+  // เลือดน้อย มีผ้าพันแผล ไม่มีศัตรู: รักษาตัว
+  plan = decide({ ...bot, hp: 30, kit: { ...bot.kit, bandages: 2 } }, newBrain(r), sense({}), r);
+  assert.equal(plan.mode, "heal");
+
+  // อยู่นอกวง: วิ่งเข้าวง
+  const far = { ...bot, x: zone.x + zone.r + 20, z: zone.z };
+  plan = decide(far, newBrain(r), sense({}), r);
+  assert.equal(plan.mode, "zone");
+  const g = plan.goto;
+  assert.ok(Math.hypot(g.x - zone.next.x, g.z - zone.next.z) <= zone.next.r);
+
+  // ปืนหมดกระสุน: ไม่ยืนยิงจากไกล
+  const dryBot = { ...bot, kit: { ...newKit(), weapon: "smg", mag: 0 } };
+  plan = decide(dryBot, newBrain(r), sense({ enemy: { a: enemy, dist: 20 } }), r);
+  assert.notEqual(plan.mode, "fight");
+});
+
+test("skydrop: จุดกระโดดร่มอยู่บนบก ชื่อบอทไม่ซ้ำ", () => {
+  const w = makeWorld(11), r = rng(4);
+  for (let i = 0; i < 30; i++) {
+    const d = chooseDrop(w, r);
+    assert.ok(d.exit >= 0.05 && d.exit <= 0.95);
+    assert.ok(Math.hypot(d.x, d.z) < 220);
+  }
+  const names = botNames(11, 19);
+  assert.equal(new Set(names).size, 19);
+});

@@ -1,0 +1,243 @@
+// สร้างฉาก 3 มิติของ SKYDROP (พื้น ทะเล บ้าน ต้นไม้ ตัวละคร เครื่องบิน วงปลอดภัย)
+import * as THREE from "three-sky";
+import { WORLD } from "../lib/world.js";
+
+const lam = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
+
+/** พื้นเกาะ low-poly ลงสีตามความสูง */
+function terrainMesh(world, seg) {
+  const g = new THREE.PlaneGeometry(WORLD, WORLD, seg, seg).toNonIndexed();
+  g.rotateX(-Math.PI / 2);
+  const pos = g.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) pos.setY(i, world.heightAt(pos.getX(i), pos.getZ(i)));
+  const c = new THREE.Color();
+  const sand = new THREE.Color(0xe8d49a), grass = new THREE.Color(0x7cbf5a), grass2 = new THREE.Color(0x5e9e48),
+    rock = new THREE.Color(0x9a9488), sea = new THREE.Color(0xc9b77f);
+  for (let i = 0; i < pos.count; i += 3) {
+    // สีต่อสามเหลี่ยม (ดู low-poly)
+    const y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+    const ax = pos.getX(i + 1) - pos.getX(i), ay = pos.getY(i + 1) - pos.getY(i), az = pos.getZ(i + 1) - pos.getZ(i);
+    const bx = pos.getX(i + 2) - pos.getX(i), by = pos.getY(i + 2) - pos.getY(i), bz = pos.getZ(i + 2) - pos.getZ(i);
+    const ny = Math.abs(az * bx - ax * bz) / Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+    if (y < 0) c.copy(sea);
+    else if (y < 1.6) c.copy(sand);
+    else if (ny < 0.8 || y > 15) c.copy(rock);
+    else c.copy(grass).lerp(grass2, Math.min(1, Math.max(0, (y - 3) / 10)));
+    const j = ((i * 7919) % 13) / 13 * 0.06 - 0.03; // สีต่างกันเล็กน้อยต่อแผ่น
+    c.offsetHSL(0, 0, j);
+    for (let k = 0; k < 3; k++) colors.set([c.r, c.g, c.b], (i + k) * 3);
+  }
+  g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  g.computeVertexNormals();
+  return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+}
+
+const HOUSE_COLORS = [0xf2e3c6, 0xd7e6f0, 0xf0d0c0, 0xe2eccc];
+const ROOF_COLORS = [0xb5523b, 0x4f6d8f, 0x8a5a3c, 0x6b8f4f];
+
+function houseMesh(h) {
+  const grp = new THREE.Group();
+  const height = h.top - h.base;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(h.w, height, h.d), lam(HOUSE_COLORS[h.color]));
+  body.position.set(h.x, h.base + height / 2, h.z);
+  grp.add(body);
+  // หลังคาจั่ว (ปริซึมสามเหลี่ยม)
+  const rh = h.big ? 2.2 : 1.6;
+  const shape = new THREE.BufferGeometry();
+  const w = h.w / 2 + 0.3, d = h.d / 2 + 0.3;
+  const v = [
+    -w, 0, -d, w, 0, -d, 0, rh, -d, // หน้าจั่ว
+    w, 0, d, -w, 0, d, 0, rh, d,
+    -w, 0, -d, 0, rh, -d, 0, rh, d, -w, 0, -d, 0, rh, d, -w, 0, d, // ลาดซ้าย
+    w, 0, -d, w, 0, d, 0, rh, d, w, 0, -d, 0, rh, d, 0, rh, -d, // ลาดขวา
+  ];
+  shape.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+  shape.computeVertexNormals();
+  const roof = new THREE.Mesh(shape, lam(ROOF_COLORS[h.color], { side: THREE.DoubleSide }));
+  roof.position.set(h.x, h.top, h.z);
+  grp.add(roof);
+  // ประตูและหน้าต่าง (แผ่นสีเข้มแปะผนัง)
+  const dark = lam(0x4a3a30), glass = lam(0x8fc3dc);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2, 0.08), dark);
+  door.position.set(h.x, h.base + 1.4, h.z + h.d / 2 + 0.03);
+  grp.add(door);
+  for (const sx of [-1, 1]) {
+    const win = new THREE.Mesh(new THREE.BoxGeometry(1, 0.9, 0.08), glass);
+    win.position.set(h.x + sx * h.w * 0.3, h.base + 2.3, h.z + h.d / 2 + 0.03);
+    grp.add(win);
+    const win2 = win.clone();
+    win2.position.z = h.z - h.d / 2 - 0.03;
+    grp.add(win2);
+  }
+  return grp;
+}
+
+function instanced(geo, mat, items, place) {
+  const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
+  items.forEach((it, i) => {
+    place(it, p, e, s, i);
+    q.setFromEuler(e);
+    m.compose(p, q, s);
+    mesh.setMatrixAt(i, m);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
+/** สร้างฉากทั้งหมด คืนวัตถุที่เกมต้องขยับ */
+export function buildScene(world, { mobile }) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x9fd4f0);
+  scene.fog = new THREE.Fog(0x9fd4f0, 90, mobile ? 260 : 340);
+  scene.add(new THREE.HemisphereLight(0xdff2ff, 0x6a8a4a, 1.6));
+  const sun = new THREE.DirectionalLight(0xfff2d8, 1.6);
+  sun.position.set(80, 140, 40);
+  scene.add(sun);
+
+  scene.add(terrainMesh(world, mobile ? 96 : 128));
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), lam(0x3fa7d6, { transparent: true, opacity: 0.88 }));
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = 0.05;
+  scene.add(water);
+
+  for (const h of world.houses) scene.add(houseMesh(h));
+
+  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.32, 1.6, 6);
+  const crownGeo = new THREE.ConeGeometry(1.5, 3.4, 7);
+  scene.add(instanced(trunkGeo, lam(0x7a5236), world.trees, (t, p, e, s) => { p.set(t.x, t.y + 0.7 * t.s, t.z); s.setScalar(t.s); }));
+  const crowns = instanced(crownGeo, lam(0xffffff), world.trees, (t, p, e, s, i) => { p.set(t.x, t.y + 3 * t.s, t.z); e.set(0, i, 0); s.setScalar(t.s); });
+  const tc = new THREE.Color();
+  world.trees.forEach((t, i) => crowns.setColorAt(i, tc.setHSL(0.27 + (i % 5) * 0.015, 0.45, 0.3 + (i % 3) * 0.04)));
+  scene.add(crowns);
+  scene.add(instanced(new THREE.IcosahedronGeometry(1, 0), lam(0x9b968c, { flatShading: true }), world.rocks,
+    (k, p, e, s, i) => { p.set(k.x, k.y - k.r * 0.25, k.z); e.set(i, i * 2, 0); s.set(k.r, k.r * 0.75, k.r); }));
+
+  // วงปลอดภัย: ผนังโปร่งสีฟ้า (ปรับขนาดทุกเฟรม)
+  const zoneWall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 120, 64, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x3d7dff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, fog: false }));
+  zoneWall.position.y = 40;
+  scene.add(zoneWall);
+
+  // เส้นกระสุน (pool)
+  const MAX_TR = 64;
+  const trGeo = new THREE.BufferGeometry();
+  trGeo.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(MAX_TR * 6), 3).setUsage(THREE.DynamicDrawUsage));
+  const tracers = new THREE.LineSegments(trGeo, new THREE.LineBasicMaterial({ color: 0xfff1a0, transparent: true, opacity: 0.9 }));
+  tracers.frustumCulled = false;
+  scene.add(tracers);
+
+  return { scene, sun, zoneWall, tracers, MAX_TR };
+}
+
+// ---------- ตัวละคร (ประกอบจากกล่อง) ----------
+const geo = {
+  body: new THREE.BoxGeometry(0.62, 0.72, 0.36),
+  head: new THREE.BoxGeometry(0.38, 0.38, 0.38),
+  leg: new THREE.BoxGeometry(0.22, 0.72, 0.24),
+  arm: new THREE.BoxGeometry(0.18, 0.62, 0.2),
+  gun: new THREE.BoxGeometry(0.1, 0.14, 0.7),
+  pack: new THREE.BoxGeometry(0.46, 0.5, 0.2),
+  shadow: new THREE.CircleGeometry(0.5, 12),
+  chute: new THREE.SphereGeometry(2.6, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2.4),
+};
+const skin = lam(0xf1c7a1), pants = lam(0x3c4a5c), gunMat = lam(0x2b2b2b), packMat = lam(0x6b5a3a);
+const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false });
+export const SHIRTS = [0xe4572e, 0x2e86ab, 0xf3a712, 0x29bf12, 0x9b5de5, 0xf15bb5, 0x00bbf9, 0xff6f59, 0x5c80bc, 0xa1c181];
+
+export function makeActorMesh(color, isPlayer) {
+  const root = new THREE.Group();
+  const body = new THREE.Group(); // หมุนตาม yaw
+  root.add(body);
+  const shirt = lam(color);
+  const torso = new THREE.Mesh(geo.body, shirt); torso.position.y = 1.08; body.add(torso);
+  const head = new THREE.Mesh(geo.head, skin); head.position.y = 1.65; body.add(head);
+  const pack = new THREE.Mesh(geo.pack, packMat); pack.position.set(0, 1.1, -0.27); body.add(pack);
+  const legL = new THREE.Mesh(geo.leg, pants), legR = new THREE.Mesh(geo.leg, pants);
+  for (const [l, x] of [[legL, -0.15], [legR, 0.15]]) { l.geometry = geo.leg; l.position.set(x, 0.36, 0); body.add(l); }
+  // แขนหมุนรอบหัวไหล่: ใช้ group ที่ไหล่
+  const armL = new THREE.Group(), armR = new THREE.Group();
+  for (const [g, x] of [[armL, -0.42], [armR, 0.42]]) {
+    g.position.set(x, 1.4, 0);
+    const m = new THREE.Mesh(geo.arm, shirt); m.position.y = -0.28; g.add(m);
+    body.add(g);
+  }
+  const gun = new THREE.Mesh(geo.gun, gunMat); gun.position.set(0, -0.6, 0.3); armR.add(gun);
+  const shadow = new THREE.Mesh(geo.shadow, shadowMat); shadow.rotation.x = -Math.PI / 2; root.add(shadow);
+  const chute = new THREE.Mesh(geo.chute, lam(color, { side: THREE.DoubleSide }));
+  chute.position.y = 5; chute.visible = false; root.add(chute);
+  if (isPlayer) head.material = lam(0xf5cfa8);
+  return { root, body, legL, legR, armL, armR, gun, shadow, chute, head };
+}
+
+/** ท่าทาง: เดิน (แกว่งขา) ถือปืน ร่วง/กางร่ม */
+export function poseActor(m, a, t) {
+  m.root.position.set(a.x, a.y, a.z);
+  m.body.rotation.y = a.yaw;
+  const swing = a.moving && a.phase === "ground" ? Math.sin(t * 11 + a.id) * 0.6 : 0;
+  m.legL.rotation.x = swing; m.legR.rotation.x = -swing;
+  const armed = a.kit.weapon !== "fist";
+  m.gun.visible = armed;
+  if (a.phase === "fall") {
+    m.body.rotation.x = 1.2; m.armL.rotation.set(0, 0, -2.2); m.armR.rotation.set(0, 0, 2.2);
+  } else {
+    m.body.rotation.x = 0;
+    if (armed) { m.armR.rotation.set(-1.45 - (a.pitch ?? 0) * 0.8, 0, 0); m.armL.rotation.set(-1.3 - (a.pitch ?? 0) * 0.8, 0, 0.55); }
+    else if (a.punchT > 0) { m.armR.rotation.set(-1.6, 0, 0); m.armL.rotation.set(-swing * 0.6, 0, 0); }
+    else { m.armR.rotation.set(-swing * 0.6, 0, 0); m.armL.rotation.set(swing * 0.6, 0, 0); }
+  }
+  m.chute.visible = a.phase === "chute";
+  m.shadow.visible = a.phase === "ground";
+  m.shadow.position.y = 0.04;
+}
+
+// ---------- เครื่องบินและของที่เก็บได้ ----------
+export function makePlane() {
+  const g = new THREE.Group();
+  const white = lam(0xf4f4f4), blue = lam(0x2f6fdb);
+  const fus = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.3, 16, 10), white); fus.rotation.x = Math.PI / 2; g.add(fus);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(22, 0.3, 3), blue); g.add(wing);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3, 2.4), blue); tail.position.set(0, 1.8, -7); g.add(tail);
+  const tw = new THREE.Mesh(new THREE.BoxGeometry(7, 0.25, 1.8), blue); tw.position.set(0, 0.6, -7); g.add(tw);
+  for (const x of [-5, 5]) {
+    const eng = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 2.4, 8), white);
+    eng.rotation.x = Math.PI / 2; eng.position.set(x, -0.6, 0.8); g.add(eng);
+  }
+  return g;
+}
+
+const LOOT_COLORS = { weapon: 0x3b3b46, ammo: 0xc9a227, bandage: 0xf4f4f4, vest: 0x4a7a3a };
+const lootGeo = { weapon: new THREE.BoxGeometry(0.9, 0.22, 0.32), ammo: new THREE.BoxGeometry(0.4, 0.3, 0.3), bandage: new THREE.BoxGeometry(0.4, 0.22, 0.4), vest: new THREE.BoxGeometry(0.6, 0.5, 0.2) };
+const lootMat = Object.fromEntries(Object.entries(LOOT_COLORS).map(([k, c]) => [k, lam(c)]));
+const ringGeo = new THREE.RingGeometry(0.45, 0.6, 16);
+const ringMat = { weapon: new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.8, side: THREE.DoubleSide }), other: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, side: THREE.DoubleSide }) };
+const crossMat = lam(0xd63b3b);
+
+export function makeLootMesh(item) {
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(lootGeo[item.kind], lootMat[item.kind]);
+  box.position.y = 0.45;
+  g.add(box);
+  if (item.kind === "bandage") {
+    const c = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, 0.08), crossMat); c.position.y = 0.57; g.add(c);
+    const c2 = c.clone(); c2.rotation.y = Math.PI / 2; g.add(c2);
+  }
+  const ring = new THREE.Mesh(ringGeo, item.kind === "weapon" ? ringMat.weapon : ringMat.other);
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06; g.add(ring);
+  g.position.set(item.x, item.y, item.z);
+  g.userData.box = box;
+  return g;
+}
+
+// ของที่ใช้ร่วมกันทุกรอบ ห้ามทิ้ง
+const SHARED = new Set([...Object.values(geo), skin, pants, gunMat, packMat, shadowMat, ...Object.values(lootGeo), ...Object.values(lootMat), ringGeo, ...Object.values(ringMat), crossMat]);
+
+/** คืนหน่วยความจำ GPU ของฉากรอบก่อน (ยกเว้นของที่ใช้ร่วมกัน) */
+export function disposeScene(scene) {
+  scene.traverse((o) => {
+    if (o.geometry && !SHARED.has(o.geometry)) o.geometry.dispose();
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of mats) if (!SHARED.has(m)) m.dispose();
+  });
+}

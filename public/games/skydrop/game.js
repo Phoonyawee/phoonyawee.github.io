@@ -1,0 +1,779 @@
+// SKYDROP — ร่มดิ่งเกาะร้าง: เกม battle royale ออฟไลน์ เล่นกับบอท (เกมต้นฉบับ ไม่อิงเกมใด)
+import * as THREE from "three-sky";
+import { makeWorld, makeColliders, moveCircle, rayWorld, rayActor, SHORE } from "./lib/world.js";
+import {
+  WEAPONS, damageAt, applyDamage, spreadDir, makeCircles, zoneAt, newKit, pickUp, reload as reloadKit,
+  dropsOf, lootLabel, botNames, fmtTime, BANDAGE, MAX_HP, lootValue, isDry,
+} from "./lib/rules.js";
+import { newBrain, chooseDrop, decide, checkStuck, aimError, engageRange } from "./lib/bots.js";
+import { buildScene, makeActorMesh, poseActor, makePlane, makeLootMesh, disposeScene, SHIRTS } from "./src/scene.js";
+import { createInput } from "./src/input.js";
+
+const $ = (s) => document.querySelector(s);
+const N_BOTS = 19;
+const FALL_V = 22, FALL_H = 13, CHUTE_V = 5.5, CHUTE_H = 8, CHUTE_AT = 42;
+const WALK = 5.2, BOT_WALK = 4.5, GRAV = 20, JUMP = 6.5;
+const ZONE_DELAY = 25; // วงเริ่มนับหลังเริ่มเกมกี่วินาที (ให้ทุกคนลงพื้นก่อน)
+const EDGE = 200; // ห้ามบินออกนอกระยะนี้
+
+const mobile = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
+const canvas = $("#view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.25 : 1.5));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 900);
+const input = createInput(canvas, $("#touch"));
+if (mobile) document.body.classList.add("touch");
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = camera.aspect < 1.2 ? 80 : 70;
+  camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize);
+resize();
+
+let G = null; // สถานะรอบปัจจุบัน
+const rand = Math.random;
+const v3 = (x, y, z) => ({ x, y, z });
+const norm = (d) => { const l = Math.hypot(d.x, d.y, d.z) || 1; return v3(d.x / l, d.y / l, d.z / l); };
+const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+
+// ---------- เริ่มรอบใหม่ ----------
+function newMatch(seed) {
+  if (G) { disposeScene(G.scene); G.loot.clear(); }
+  const world = makeWorld(seed);
+  const cols = makeColliders(world);
+  const built = buildScene(world, { mobile });
+  const circles = makeCircles(seed, world.heightAt);
+  const { from, to } = world.plane;
+  const planeLen = Math.hypot(to.x - from.x, to.z - from.z);
+  const plane = makePlane();
+  plane.rotation.y = Math.atan2(to.x - from.x, to.z - from.z);
+  built.scene.add(plane);
+
+  const names = botNames(seed, N_BOTS);
+  const actors = [];
+  const mk = (i, bot) => {
+    const color = bot ? SHIRTS[(i + 1) % SHIRTS.length] : 0xffd23f;
+    const a = {
+      id: i, bot, name: bot ? names[i - 1] : "คุณ", x: from.x, y: world.plane.alt, z: from.z, vy: 0,
+      yaw: plane.rotation.y, pitch: 0, phase: "plane", hp: MAX_HP, kit: newKit(), alive: true, kills: 0,
+      fireT: 0, reloadT: 0, healT: 0, healing: false, moving: false, punchT: 0, hitBy: null, hitAt: -9, deadAt: 0,
+      mesh: makeActorMesh(color, !bot),
+    };
+    if (bot) {
+      a.brain = newBrain(rand, i <= 7 ? 0 : i <= 15 ? 1 : 2);
+      a.drop = chooseDrop(world, rand);
+      a.thinkAt = rand() * 0.3;
+      a.plan = null;
+    }
+    a.mesh.root.visible = false;
+    built.scene.add(a.mesh.root);
+    actors.push(a);
+    return a;
+  };
+  const player = mk(0, false);
+  for (let i = 1; i <= N_BOTS; i++) mk(i, true);
+
+  const loot = new Map();
+  G = {
+    seed, world, cols, circles, actors, player, loot, ...built, tracerMesh: built.tracers, plane, planeLen, planeDur: planeLen / world.plane.speed,
+    t: 0, over: false, endAt: 0, nextLootId: 10000, tracers: [], feed: [], lootTick: 0, zone: zoneAt(circles, 0),
+    deathRank: 0, startedAt: performance.now(),
+  };
+  for (const item of world.loot) addLoot(item);
+  input.reset();
+  hud.reset();
+  window.__sky = G; // ใช้ตรวจในการทดสอบอัตโนมัติ
+}
+
+function addLoot(item) {
+  const it = { ...item, id: item.id ?? G.nextLootId++ };
+  it.y = G.world.heightAt(it.x, it.z);
+  it.mesh = makeLootMesh(it);
+  G.scene.add(it.mesh);
+  G.loot.set(it.id, it);
+  return it;
+}
+function removeLoot(it) {
+  G.scene.remove(it.mesh);
+  G.loot.delete(it.id);
+}
+function dropAround(x, z, items) {
+  items.forEach((item, i) => {
+    const a = (i / Math.max(1, items.length)) * Math.PI * 2 + rand();
+    let px = x + Math.cos(a) * 0.9, pz = z + Math.sin(a) * 0.9;
+    if (G.world.heightAt(px, pz) < SHORE) { px = x; pz = z; }
+    addLoot({ ...item, x: px, z: pz, id: undefined });
+  });
+}
+
+// ---------- กลไกการเล่น ----------
+function planePos(t) {
+  const { from, to, alt } = G.world.plane;
+  const k = Math.min(1.08, t / G.planeDur);
+  return v3(from.x + (to.x - from.x) * k, alt, from.z + (to.z - from.z) * k);
+}
+
+function exitPlane(a) {
+  const p = planePos(G.t);
+  a.x = p.x + (rand() - 0.5) * 3; a.z = p.z + (rand() - 0.5) * 3; a.y = p.y - 3;
+  a.phase = "fall";
+  a.mesh.root.visible = true;
+}
+
+function findLand(x, z) {
+  const h = G.world.heightAt;
+  for (let i = 0; i < 120 && h(x, z) < SHORE + 0.3; i++) {
+    const d = Math.hypot(x, z) || 1;
+    x -= (x / d) * 2; z -= (z / d) * 2;
+  }
+  return { x, z };
+}
+
+/** บินร่วง/กางร่ม: hx,hz = ทิศที่ต้องการ (ยาวไม่เกิน 1) */
+function airMove(a, hx, hz, dt) {
+  const ground = G.world.heightAt(a.x, a.z);
+  const H = a.phase === "fall" ? FALL_H : CHUTE_H;
+  a.x += hx * H * dt; a.z += hz * H * dt;
+  const d = Math.hypot(a.x, a.z);
+  if (d > EDGE) { a.x *= EDGE / d; a.z *= EDGE / d; }
+  a.y -= (a.phase === "fall" ? FALL_V : CHUTE_V) * dt;
+  if (Math.hypot(hx, hz) > 0.1) a.yaw = Math.atan2(hx, hz);
+  if (a.phase === "fall" && a.y - Math.max(0, ground) < CHUTE_AT) a.phase = "chute";
+  const g = G.world.heightAt(a.x, a.z);
+  if (a.phase === "chute" && a.y <= Math.max(g, 0)) {
+    const p = findLand(a.x, a.z);
+    // ห้ามลงในบ้าน
+    const q = moveCircle(G.world, G.cols, p.x, p.z, 0, 0);
+    a.x = q.x; a.z = q.z;
+    a.y = G.world.heightAt(a.x, a.z);
+    a.phase = "ground"; a.vy = 0;
+  }
+}
+
+function groundMove(a, dx, dz, dt) {
+  const before = { x: a.x, z: a.z };
+  if (dx || dz) {
+    const p = moveCircle(G.world, G.cols, a.x, a.z, dx, dz);
+    a.x = p.x; a.z = p.z;
+  }
+  const g = G.world.heightAt(a.x, a.z);
+  a.vy -= GRAV * dt;
+  a.y += a.vy * dt;
+  if (a.y <= g) { a.y = g; a.vy = 0; a.onGround = true; } else a.onGround = a.y - g < 0.05;
+  a.moving = Math.hypot(a.x - before.x, a.z - before.z) > 0.2 * dt;
+}
+
+const eye = (a) => v3(a.x, a.y + 1.5, a.z);
+const chest = (a) => v3(a.x, a.y + 1.1, a.z);
+
+function visible(from, to) {
+  const d = v3(to.x - from.x, to.y - from.y, to.z - from.z);
+  const len = Math.hypot(d.x, d.y, d.z);
+  if (len < 0.5) return true;
+  return rayWorld(G.world, G.cols, from, norm(d), len) >= len - 0.4;
+}
+
+function canFight(a) { return a.alive && (a.phase === "ground" || a.phase === "chute"); }
+
+/** ยิง: origin/dir = เส้นเล็ง, muzzle = ปากกระบอก (ตรวจว่ามีอะไรบังระหว่างปืนกับเป้า) */
+function shoot(a, origin, dir, muzzle) {
+  const w = WEAPONS[a.kit.weapon];
+  const spread = w.spread * (a.bot ? 1.5 : a.moving ? 1.5 : 1) * (a.onGround === false ? 2 : 1);
+  const pellets = w.pellets;
+  let hits = 0, head = false, killed = false;
+  for (let p = 0; p < pellets; p++) {
+    const d = spreadDir(dir, spread);
+    let wallT = rayWorld(G.world, G.cols, origin, d, w.max);
+    let best = null;
+    for (const b of G.actors) {
+      if (b === a || !canFight(b)) continue;
+      const h = rayActor(b, origin, d, Math.min(wallT, w.max));
+      if (h && (!best || h.t < best.h.t)) best = { b, h };
+    }
+    let endT = best ? best.h.t : Math.min(wallT, w.max);
+    const end = v3(origin.x + d.x * endT, origin.y + d.y * endT, origin.z + d.z * endT);
+    // ปืนอยู่หลังกำแพงแต่กล้องมองเห็น: กระสุนชนกำแพงแทน
+    if (best && !visible(muzzle, v3(end.x, end.y, end.z))) best = null;
+    if (p < 3) addTracer(muzzle, end);
+    if (best) {
+      const dist = Math.hypot(best.b.x - a.x, best.b.z - a.z);
+      let dmg = damageAt(a.kit.weapon, dist, best.h.head);
+      if (a.bot) dmg *= a.brain.skill.dmg;
+      if (dmg > 0) {
+        hits++; head ||= best.h.head;
+        if (hurt(best.b, dmg, a, w.short)) killed = true;
+      }
+    }
+  }
+  if (a === G.player && hits) hud.hitMark(head, killed);
+}
+
+function punch(a) {
+  a.punchT = 0.25;
+  const fx = Math.sin(a.yaw), fz = Math.cos(a.yaw);
+  let best = null;
+  for (const b of G.actors) {
+    if (b === a || !canFight(b)) continue;
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+    if (d > 1.9 || Math.abs(b.y - a.y) > 1.5) continue;
+    if ((dx * fx + dz * fz) / (d || 1) < 0.5) continue;
+    if (!best || d < best.d) best = { b, d };
+  }
+  if (best) {
+    const killed = hurt(best.b, WEAPONS.fist.dmg * (a.bot ? a.brain.skill.dmg : 1), a, "หมัด");
+    if (a === G.player) hud.hitMark(false, killed);
+  }
+}
+
+function hurt(b, dmg, by, how) {
+  const r = applyDamage({ hp: b.hp, armor: b.kit.armor }, dmg);
+  b.hp = r.hp; b.kit.armor = r.armor;
+  b.hitBy = by; b.hitAt = G.t;
+  if (b.healing) { b.healing = false; }
+  if (b === G.player) hud.hurt(by);
+  if (r.dead) { kill(b, by, how); return true; }
+  return false;
+}
+
+function kill(b, by, how) {
+  if (!b.alive) return;
+  b.alive = false; b.deadAt = G.t;
+  b.mesh.body.rotation.z = Math.PI / 2;
+  b.mesh.body.position.y = 0.3;
+  dropAround(b.x, b.z, dropsOf(b.kit));
+  const aliveNow = G.actors.filter((a) => a.alive).length;
+  if (by) by.kills++;
+  hud.feed(by ? `${by.name} ล้ม ${b.name} (${how})` : `${b.name} ล้มนอกวง`, by === G.player || b === G.player);
+  if (b === G.player) {
+    G.deathRank = aliveNow + 1;
+    endMatch(false);
+  } else if (aliveNow === 1 && G.player.alive) {
+    G.deathRank = 1;
+    endMatch(true);
+  }
+}
+
+function addTracer(a, b) {
+  G.tracers.push({ a: { ...a }, b: { ...b }, life: 0.07 });
+  if (G.tracers.length > G.MAX_TR) G.tracers.shift();
+}
+
+function tryFire(a, origin, dir, muzzle) {
+  if (a.fireT > 0 || a.reloadT > 0) return;
+  if (a.healing) a.healing = false;
+  const w = WEAPONS[a.kit.weapon];
+  if (a.kit.weapon === "fist" || isDry(a.kit)) { // มือเปล่าหรือปืนหมดกระสุน: ต่อย/ฟาดระยะประชิด
+    punch(a); a.fireT = 60 / WEAPONS.fist.rpm;
+    if (a === G.player && isDry(a.kit)) hud.toast("กระสุนหมด ใช้ตีระยะประชิดแทน หากระสุนเพิ่ม");
+    return;
+  }
+  if (a.kit.mag <= 0) { startReload(a); return; }
+  a.kit.mag--;
+  a.fireT = 60 / w.rpm;
+  shoot(a, origin, dir, muzzle);
+  if (a.kit.mag === 0) startReload(a);
+}
+
+function startReload(a) {
+  if (a.reloadT > 0 || !reloadKit(a.kit)) {
+    if (a === G.player && a.kit.weapon !== "fist" && a.kit.mag === 0 && !reloadKit(a.kit)) hud.toast("กระสุนหมด หากระสุนเพิ่ม");
+    return;
+  }
+  a.healing = false;
+  a.reloadT = WEAPONS[a.kit.weapon].reload;
+}
+
+function startHeal(a) {
+  if (a.healing || a.kit.bandages <= 0 || a.hp >= BANDAGE.max || a.phase !== "ground") {
+    if (a === G.player) hud.toast(a.kit.bandages <= 0 ? "ไม่มีผ้าพันแผล" : a.hp >= BANDAGE.max ? "เลือดเต็มแล้ว" : "");
+    return;
+  }
+  a.healing = true; a.healT = BANDAGE.time;
+}
+
+function timers(a, dt) {
+  a.fireT = Math.max(0, a.fireT - dt);
+  a.punchT = Math.max(0, a.punchT - dt);
+  if (a.reloadT > 0) {
+    a.reloadT -= dt;
+    if (a.reloadT <= 0) { a.reloadT = 0; a.kit = reloadKit(a.kit) ?? a.kit; }
+  }
+  if (a.healing) {
+    a.healT -= dt;
+    if (a.healT <= 0) { a.healing = false; a.hp = Math.min(BANDAGE.max, a.hp + BANDAGE.heal); a.kit.bandages--; }
+  }
+}
+
+function doPickup(a, it) {
+  const res = pickUp(a.kit, it);
+  if (res.useless) { if (a === G.player) hud.toast("เสื้อเกราะตัวนี้ไม่ดีกว่าที่ใส่อยู่"); return false; }
+  a.kit = res.kit;
+  a.reloadT = 0;
+  removeLoot(it);
+  if (res.drop) dropAround(a.x, a.z, [res.drop]);
+  if (a === G.player) hud.toast(`เก็บ ${lootLabel(it)}`);
+  return true;
+}
+
+function nearestLoot(a, maxD, filter = () => true) {
+  let best = null, bd = maxD;
+  for (const it of G.loot.values()) {
+    const d = Math.hypot(it.x - a.x, it.z - a.z);
+    if (d < bd && Math.abs(it.y - a.y) < 2 && filter(it)) { bd = d; best = it; }
+  }
+  return best;
+}
+
+// ---------- ผู้เล่น ----------
+const cam = { yaw: 0, pitch: -0.15, aim: v3(0, 0, 1) };
+
+function updatePlayer(dt) {
+  const p = G.player;
+  const look = input.takeLook();
+  cam.yaw += look.dx; cam.pitch = Math.max(-1.25, Math.min(0.95, cam.pitch + look.dy));
+  if (!p.alive) return;
+  const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw), rx = -Math.cos(cam.yaw), rz = Math.sin(cam.yaw);
+  let mx = input.mx, mz = input.mz;
+  const ml = Math.hypot(mx, mz);
+  if (ml > 1) { mx /= ml; mz /= ml; }
+  const hx = fx * mz + rx * mx, hz = fz * mz + rz * mx;
+
+  if (p.phase === "plane") {
+    p.x = planePos(G.t).x; p.z = planePos(G.t).z;
+    if (input.take("jump") || G.t / G.planeDur > 0.97) exitPlane(p);
+    return;
+  }
+  if (p.phase === "fall" || p.phase === "chute") {
+    if (input.take("jump") && p.phase === "fall") p.phase = "chute";
+    airMove(p, hx, hz, dt);
+    p.yaw = cam.yaw;
+    return;
+  }
+  // บนพื้น
+  p.yaw = cam.yaw; p.pitch = cam.pitch;
+  const speed = WALK * (p.healing ? 0.45 : 1) * (p.reloadT > 0 ? 0.85 : 1);
+  groundMove(p, hx * speed * dt, hz * speed * dt, dt);
+  if (input.take("jump") && p.onGround) p.vy = JUMP;
+  if (input.take("reload")) startReload(p);
+  if (input.take("heal")) startHeal(p);
+
+  // เก็บของอัตโนมัติ (กระสุน ผ้าพันแผล เสื้อเกราะที่ดีกว่า) — ปืนต้องกดเก็บเอง
+  const auto = nearestLoot(p, 1.3, (it) => it.kind !== "weapon" && lootValue(p.kit, it) > 0 || it.kind === "ammo");
+  if (auto) doPickup(p, auto);
+  const near = nearestLoot(p, 2.4, (it) => it.kind === "weapon" || it.kind === "vest");
+  G.near = near;
+  if (input.take("pickup")) {
+    const it = near ?? nearestLoot(p, 2.4);
+    if (it) doPickup(p, it);
+  }
+  // ยิง
+  if (input.fire) {
+    if (mobile || input.touch) aimAssist(dt, true);
+    const muzzle = v3(p.x + rx * 0.35 + fx * 0.5, p.y + 1.35, p.z + rz * 0.35 + fz * 0.5);
+    tryFire(p, camera.position.clone(), cam.aim, muzzle);
+  } else if (input.touch) aimAssist(dt, false);
+}
+
+/** ช่วยเล็ง (มือถือ): ดึงเป้าเข้าหาศัตรูที่อยู่ใกล้กลางจอเล็กน้อย */
+function aimAssist(dt, firing) {
+  const p = G.player, max = WEAPONS[p.kit.weapon].max;
+  const o = camera.position;
+  let best = null;
+  for (const b of G.actors) {
+    if (b === p || !canFight(b)) continue;
+    const c = chest(b);
+    const d = v3(c.x - o.x, c.y - o.y, c.z - o.z), len = Math.hypot(d.x, d.y, d.z);
+    if (len > max) continue;
+    const dot = (d.x * cam.aim.x + d.y * cam.aim.y + d.z * cam.aim.z) / len;
+    const ang = Math.acos(Math.min(1, dot));
+    if (ang < 0.08 && (!best || ang < best.ang) && visible(eye(p), c)) best = { b, d, ang, len };
+  }
+  if (!best) return;
+  const wantYaw = Math.atan2(best.d.x, best.d.z), wantPitch = Math.asin(best.d.y / best.len);
+  const k = Math.min(1, dt * (firing ? 4 : 1.2));
+  cam.yaw += angDiff(wantYaw, cam.yaw) * k;
+  cam.pitch += (wantPitch - cam.pitch) * k;
+}
+
+// ---------- บอท ----------
+function updateBot(a, dt) {
+  if (!a.alive) return;
+  if (a.phase === "plane") {
+    const p = planePos(G.t);
+    a.x = p.x; a.z = p.z;
+    if (G.t / G.planeDur >= a.drop.exit + (a.id % 4) * 0.01) exitPlane(a);
+    return;
+  }
+  if (a.phase === "fall" || a.phase === "chute") {
+    const dx = a.drop.x - a.x, dz = a.drop.z - a.z, d = Math.hypot(dx, dz);
+    airMove(a, d > 2 ? dx / d : 0, d > 2 ? dz / d : 0, dt);
+    return;
+  }
+  // คิดทุก ~0.25 วินาที
+  a.thinkAt -= dt;
+  if (a.thinkAt <= 0 || !a.plan) {
+    a.thinkAt = 0.22 + rand() * 0.1;
+    const enemy = senseEnemy(a);
+    const loot = [];
+    for (const it of G.loot.values()) {
+      const d = Math.hypot(it.x - a.x, it.z - a.z);
+      if (d < 45) loot.push({ item: it, dist: d });
+    }
+    a.plan = decide(a, a.brain, { now: G.t, zone: G.zone, enemy, loot, heightAt: G.world.heightAt }, rand);
+    checkStuck(a, a.brain, G.t, a.plan.goto && !a.plan.look, rand);
+    if (a.plan.heal) startHeal(a);
+    if (a.plan.pickup) {
+      const it = G.loot.get(a.plan.pickup);
+      if (it && Math.hypot(it.x - a.x, it.z - a.z) < 2) doPickup(a, it);
+    }
+    const w = WEAPONS[a.kit.weapon];
+    if (a.kit.weapon !== "fist" && (a.kit.mag === 0 || (a.plan.mode !== "fight" && a.kit.mag < w.mag / 2))) startReload(a);
+  }
+  const plan = a.plan;
+  // เดิน
+  let dx = 0, dz = 0;
+  if (plan.goto && !(plan.heal && a.healing)) {
+    const gx = plan.goto.x - a.x, gz = plan.goto.z - a.z, d = Math.hypot(gx, gz);
+    if (d > 0.6) {
+      const sp = BOT_WALK * (a.healing ? 0.45 : 1) * (plan.run ? 1.1 : 1);
+      dx = (gx / d) * sp * dt; dz = (gz / d) * sp * dt;
+    }
+  }
+  groundMove(a, dx, dz, dt);
+  // หันหน้า: เป้าหมาย > ผู้ที่เพิ่งยิงใส่ > ทิศที่เดิน
+  let face = null;
+  if (plan.look && plan.look.alive) face = plan.look;
+  else if (a.hitBy && a.hitBy.alive && G.t - a.hitAt < 1.5) face = a.hitBy;
+  const want = face ? Math.atan2(face.x - a.x, face.z - a.z) : (dx || dz) ? Math.atan2(dx, dz) : a.yaw;
+  a.yaw += angDiff(want, a.yaw) * Math.min(1, dt * (face ? 9 : 6));
+  // ยิง
+  if (plan.fire && face === plan.look && face) {
+    const o = eye(a), c = chest(face);
+    c.y += (rand() - 0.3) * 0.6;
+    const dist = Math.hypot(c.x - o.x, c.z - o.z);
+    const dir = spreadDir(norm(v3(c.x - o.x, c.y - o.y, c.z - o.z)), aimError(a.brain, dist, face.moving));
+    if (Math.abs(angDiff(want, a.yaw)) < 0.25 && dist < engageRange(a.kit.weapon) + 5) tryFire(a, o, dir, o);
+  }
+}
+
+function senseEnemy(a) {
+  const range = Math.max(40, engageRange(a.kit.weapon) + 10);
+  const cand = [];
+  for (const b of G.actors) {
+    if (b === a || !canFight(b)) continue;
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    if (d < range) cand.push({ a: b, dist: d });
+  }
+  cand.sort((p, q) => p.dist - q.dist);
+  const o = eye(a);
+  for (const c of cand.slice(0, 3)) {
+    // มองเห็นเฉพาะด้านหน้า (ยกเว้นใกล้มากหรือเพิ่งโดนยิง)
+    const ang = Math.abs(angDiff(Math.atan2(c.a.x - a.x, c.a.z - a.z), a.yaw));
+    const recent = a.hitBy === c.a && G.t - a.hitAt < 4;
+    if (ang > 1.4 && c.dist > 8 && !recent) continue;
+    if (visible(o, chest(c.a))) return c;
+  }
+  return null;
+}
+
+// ---------- วงปลอดภัย ----------
+function updateZone(dt) {
+  const zt = G.t - ZONE_DELAY;
+  G.zone = zoneAt(G.circles, Math.max(0, zt));
+  G.zone.started = zt >= 0;
+  G.zoneWall.scale.set(Math.max(0.1, G.zone.r), 1, Math.max(0.1, G.zone.r));
+  G.zoneWall.position.x = G.zone.x; G.zoneWall.position.z = G.zone.z;
+  G.zoneWall.visible = G.zone.started && G.zone.r > 0.5;
+  if (zt < 0) return;
+  for (const a of G.actors) {
+    if (!a.alive || a.phase !== "ground") continue;
+    if (Math.hypot(a.x - G.zone.x, a.z - G.zone.z) > G.zone.r) {
+      a.hp -= G.zone.dps * dt;
+      if (a === G.player) hud.zoneHurt();
+      if (a.hp <= 0) { a.hp = 0; kill(a, null, "วง"); }
+    }
+  }
+}
+
+// ---------- กล้อง ----------
+function updateCamera(dt) {
+  const p = G.player;
+  let pivot, dist;
+  if (!running && !G.over) {
+    cam.yaw += dt * 0.06; cam.pitch = -0.4;
+    pivot = v3(0, 10, 0); dist = 190;
+  } else if (p.phase === "plane") {
+    pivot = planePos(G.t); dist = 34;
+  } else {
+    pivot = v3(p.x, p.y + 1.6, p.z);
+    dist = p.phase === "ground" ? 3.6 : p.phase === "chute" ? 7 : 9;
+    if (p.phase === "ground") {
+      const s = 0.6; pivot.x += -Math.cos(cam.yaw) * s; pivot.z += Math.sin(cam.yaw) * s;
+    }
+  }
+  const cp = Math.cos(cam.pitch);
+  const f = v3(Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), Math.cos(cam.yaw) * cp);
+  const back = v3(-f.x, -f.y, -f.z);
+  if (p.phase === "ground") {
+    const hit = rayWorld(G.world, G.cols, pivot, back, dist);
+    if (hit < dist) dist = Math.max(0.6, hit - 0.25);
+  }
+  const pos = v3(pivot.x + back.x * dist, pivot.y + back.y * dist, pivot.z + back.z * dist);
+  pos.y = Math.max(pos.y, G.world.heightAt(pos.x, pos.z) + 0.3, 0.6);
+  camera.position.set(pos.x, pos.y, pos.z);
+  const target = v3(pivot.x + f.x * 30, pivot.y + f.y * 30, pivot.z + f.z * 30);
+  camera.lookAt(target.x, target.y, target.z);
+  cam.aim = norm(v3(target.x - pos.x, target.y - pos.y, target.z - pos.z));
+  // แสงแดดตามผู้เล่น
+  G.sun.position.set(pivot.x + 80, 140, pivot.z + 40);
+}
+
+// ---------- เฟรม ----------
+function step(dt) {
+  G.t += dt;
+  const pp = planePos(G.t);
+  G.plane.position.set(pp.x, pp.y, pp.z);
+  G.plane.visible = G.t < G.planeDur + 3;
+  updateZone(dt);
+  for (const a of G.actors) if (a.alive) timers(a, dt);
+  updatePlayer(dt);
+  for (const a of G.actors) if (a.bot) updateBot(a, dt);
+  // ศพหายไปหลัง 4 วินาที
+  for (const a of G.actors) {
+    if (!a.alive && a.mesh.root.visible && G.t - a.deadAt > 4 && a !== G.player) a.mesh.root.visible = false;
+  }
+}
+
+function render(dt, now) {
+  for (const a of G.actors) {
+    if (a.mesh.root.visible) poseActor(a.mesh, a, now / 1000);
+  }
+  G.player.mesh.root.visible = G.player.phase !== "plane";
+  // ของ: หมุน และซ่อนเมื่ออยู่ไกล
+  G.lootTick -= dt;
+  const showAll = G.lootTick <= 0;
+  if (showAll) G.lootTick = 0.4;
+  for (const it of G.loot.values()) {
+    if (showAll) it.mesh.visible = Math.hypot(it.x - camera.position.x, it.z - camera.position.z) < 110;
+    if (it.mesh.visible) it.mesh.userData.box.rotation.y += dt * 1.5;
+  }
+  // เส้นกระสุน
+  const pos = G.tracerMesh.geometry.attributes.position;
+  let n = 0;
+  for (const tr of G.tracers) {
+    tr.life -= dt;
+    if (tr.life <= 0) continue;
+    pos.setXYZ(n * 2, tr.a.x, tr.a.y, tr.a.z);
+    pos.setXYZ(n * 2 + 1, tr.b.x, tr.b.y, tr.b.z);
+    n++;
+  }
+  G.tracers = G.tracers.filter((t) => t.life > 0);
+  pos.needsUpdate = true;
+  G.tracerMesh.geometry.setDrawRange(0, n * 2);
+  renderer.render(G.scene, camera);
+}
+
+let last = performance.now(), running = false, paused = false;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!G) return;
+  paused = running && !G.over && !input.touch && input.everLocked && !input.locked;
+  $("#pause").hidden = !paused;
+  if (running && !paused) step(dt);
+  updateCamera(dt);
+  render(dt, now);
+  if (running) hud.update(dt);
+}
+
+function endMatch(win) {
+  if (G.over) return;
+  G.over = true;
+  input.fire = false;
+  setTimeout(() => {
+    running = false;
+    input.enabled = false;
+    document.exitPointerLock?.();
+    const p = G.player;
+    $("#endTitle").textContent = win ? "ผู้รอดชีวิตคนสุดท้าย!" : "จบเกมแล้ว";
+    $("#endRank").textContent = `#${G.deathRank}`;
+    $("#endOf").textContent = `จาก ${N_BOTS + 1} คน`;
+    $("#endKills").textContent = p.kills;
+    $("#endTime").textContent = fmtTime(G.t);
+    $("#end").classList.toggle("win", win);
+    $("#end").hidden = false;
+    $("#hud").hidden = true;
+    document.body.classList.remove("playing");
+  }, win ? 1200 : 1600);
+}
+
+function start() {
+  const fixed = Number(new URLSearchParams(location.search).get("seed"));
+  const seed = fixed > 0 ? Math.floor(fixed) : 1 + Math.floor(Math.random() * 99999);
+  newMatch(seed);
+  cam.yaw = G.player.yaw; cam.pitch = -0.25;
+  $("#title").hidden = true; $("#end").hidden = true; $("#hud").hidden = false;
+  document.body.classList.add("playing");
+  $("#islandNo").textContent = `เกาะ #${seed}`;
+  running = true;
+  input.enabled = true;
+  if (mobile || input.touch) {
+    document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
+  } else canvas.requestPointerLock?.();
+}
+
+// ---------- HUD ----------
+const hud = (() => {
+  const el = {
+    alive: $("#alive"), kills: $("#kills"), zone: $("#zoneText"), hp: $("#hpBar"), hpText: $("#hpText"), armor: $("#armorBar"),
+    wName: $("#wName"), wAmmo: $("#wAmmo"), band: $("#bandages"), prompt: $("#prompt"), warn: $("#warn"), cross: $("#cross"),
+    feed: $("#feed"), toast: $("#toast"), flash: $("#flash"), heal: $("#healBar"), map: $("#minimap"),
+    jump: $("[data-act=jump]"), pickup: $("[data-act=pickup]"), healBtn: $("[data-act=heal]"), reloadBtn: $("[data-act=reload]"), fire: $("[data-act=fire]"),
+  };
+  const ctx = el.map.getContext("2d");
+  let base = null, cache = {}, toastT = 0, hitT = 0, mapT = 0, flashT = 0;
+  const set = (k, node, val, prop = "textContent") => { if (cache[k] !== val) { cache[k] = val; node[prop] = val; } };
+
+  function drawBase() {
+    const S = 200, W = 420;
+    base = document.createElement("canvas"); base.width = base.height = S;
+    const c = base.getContext("2d"), img = c.createImageData(S, S);
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const x = (i / S - 0.5) * W, z = (j / S - 0.5) * W, h = G.world.heightAt(x, z);
+      const col = h < 0 ? [63, 150, 200] : h < 1.6 ? [232, 212, 154] : h > 14 ? [150, 146, 136] : [Math.round(124 - h * 3), Math.round(191 - h * 3), Math.round(90 - h * 2)];
+      img.data.set([...col, 255], (j * S + i) * 4);
+    }
+    c.putImageData(img, 0, 0);
+    c.fillStyle = "#5b4636";
+    for (const h of G.world.houses) c.fillRect((h.x / W + 0.5) * S - h.w / 4, (h.z / W + 0.5) * S - h.d / 4, h.w / 2, h.d / 2);
+  }
+
+  function drawMap() {
+    const S = el.map.width, W = 420, k = S / W;
+    const toM = (x, z) => [(x / W + 0.5) * S, (z / W + 0.5) * S];
+    ctx.clearRect(0, 0, S, S);
+    ctx.drawImage(base, 0, 0, S, S);
+    const z = G.zone;
+    if (z.started) {
+      // นอกวง: ทาสีฟ้าทับ
+      ctx.save();
+      ctx.fillStyle = "rgba(40,90,220,.28)";
+      ctx.beginPath(); ctx.rect(0, 0, S, S);
+      ctx.arc(...toM(z.x, z.z), Math.max(0, z.r * k), 0, Math.PI * 2, true); ctx.fill();
+      ctx.restore();
+      ctx.lineWidth = 2; ctx.strokeStyle = "#2f6bff";
+      ctx.beginPath(); ctx.arc(...toM(z.x, z.z), Math.max(0, z.r * k), 0, Math.PI * 2); ctx.stroke();
+      if (z.next && z.next.r > 0) {
+        ctx.strokeStyle = "#fff"; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.arc(...toM(z.next.x, z.next.z), z.next.r * k, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    } else {
+      // แสดงเส้นทางเครื่องบิน
+      const { from, to } = G.world.plane;
+      ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.setLineDash([6, 5]); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(...toM(from.x, from.z)); ctx.lineTo(...toM(to.x, to.z)); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // ผู้เล่น (ลูกศร)
+    const p = G.player, [px, pz] = toM(p.x, p.z);
+    ctx.save(); ctx.translate(px, pz); ctx.rotate(-cam.yaw + Math.PI);
+    ctx.fillStyle = "#ffd23f"; ctx.strokeStyle = "#222"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(5.5, 6); ctx.lineTo(0, 3); ctx.lineTo(-5.5, 6); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  return {
+    reset() {
+      cache = {}; el.feed.replaceChildren(); drawBase(); toastT = 0; el.toast.classList.remove("on");
+    },
+    update(dt) {
+      const p = G.player, z = G.zone;
+      set("alive", el.alive, String(G.actors.filter((a) => a.alive).length));
+      set("kills", el.kills, String(p.kills));
+      let zt;
+      if (!z.started) zt = p.phase === "plane" ? "กำลังบินเหนือเกาะ" : `วงแรกเริ่มใน ${fmtTime(ZONE_DELAY - G.t)}`;
+      else if (z.state === "wait") zt = `วงจะหดใน ${fmtTime(z.left)}`;
+      else if (z.state === "shrink") zt = `วงกำลังหด ${fmtTime(z.left)}`;
+      else zt = "วงสุดท้าย";
+      set("zone", el.zone, zt);
+      el.zone.classList.toggle("shrink", z.started && z.state === "shrink");
+      set("hp", el.hp.style, `${Math.max(0, p.hp)}%`, "width");
+      el.hp.classList.toggle("low", p.hp < 30);
+      set("hpText", el.hpText, String(Math.ceil(Math.max(0, p.hp))));
+      set("armor", el.armor.style, `${p.kit.armor}%`, "width");
+      const w = WEAPONS[p.kit.weapon];
+      set("wName", el.wName, p.kit.weapon === "fist" ? "มือเปล่า" : `${w.short} · ${w.name}`);
+      set("wAmmo", el.wAmmo, p.kit.weapon === "fist" ? "" : p.reloadT > 0 ? "กำลังรีโหลด…" : `${p.kit.mag} / ${p.kit.ammo[w.ammo]}`);
+      set("band", el.band, `ผ้าพันแผล ${p.kit.bandages}`);
+      set("healBtn", el.healBtn, `พันแผล ${p.kit.bandages}`);
+      el.heal.hidden = !p.healing;
+      if (p.healing) el.heal.firstElementChild.style.width = `${(1 - p.healT / BANDAGE.time) * 100}%`;
+      // ข้อความแนะนำ
+      const touch = input.touch || mobile;
+      let pr = "";
+      if (p.alive) {
+        if (p.phase === "plane") pr = touch ? "แตะปุ่ม \"กระโดด\" เพื่อกระโดดร่ม" : "กด Space เพื่อกระโดดร่ม (คลิกจอเพื่อหมุนกล้อง)";
+        else if (p.phase === "fall") pr = touch ? "จอยซ้ายบังคับทิศ · แตะ \"กางร่ม\"" : "WASD บังคับทิศ · Space กางร่ม";
+        else if (p.phase === "chute") pr = "เลือกจุดลงจอดใกล้บ้าน มีของให้เก็บ";
+        else if (G.near) pr = touch ? `เก็บ ${lootLabel(G.near)}` : `[E] เก็บ ${lootLabel(G.near)}`;
+      }
+      set("prompt", el.prompt, pr);
+      el.prompt.classList.toggle("on", !!pr && !(touch && G.near && p.phase === "ground"));
+      set("jump", el.jump, p.phase === "plane" ? "กระโดด" : p.phase === "fall" ? "กางร่ม" : "กระโดด");
+      el.pickup.hidden = !(G.near && p.phase === "ground");
+      if (G.near) set("pickupBtn", el.pickup, `เก็บ\n${G.near.kind === "weapon" ? WEAPONS[G.near.weapon].short : "เกราะ"}`);
+      set("fireBtn", el.fire, p.kit.weapon === "fist" ? "ต่อย" : "ยิง");
+      document.body.classList.toggle("air", p.phase !== "ground");
+      const out = z.started && p.alive && p.phase === "ground" && Math.hypot(p.x - z.x, p.z - z.z) > z.r;
+      el.warn.hidden = !out;
+      // เวลาเอฟเฟกต์
+      if (toastT > 0 && (toastT -= dt) <= 0) el.toast.classList.remove("on");
+      if (hitT > 0 && (hitT -= dt) <= 0) el.cross.className = "";
+      if (flashT > 0) { flashT -= dt; el.flash.style.opacity = String(Math.max(0, flashT * 2)); }
+      if ((mapT -= dt) <= 0) { mapT = 0.1; drawMap(); }
+    },
+    hitMark(head, killed) {
+      el.cross.className = killed ? "kill" : head ? "head" : "hit";
+      hitT = killed ? 0.4 : 0.15;
+    },
+    hurt() { flashT = 0.45; el.flash.className = "red"; },
+    zoneHurt() { if (flashT <= 0.05) { flashT = 0.3; el.flash.className = "blue"; } },
+    toast(msg) {
+      if (!msg) return;
+      el.toast.textContent = msg; el.toast.classList.add("on"); toastT = 1.8;
+    },
+    feed(msg, mine) {
+      const li = document.createElement("li");
+      li.textContent = msg;
+      if (mine) li.className = "mine";
+      el.feed.prepend(li);
+      while (el.feed.children.length > 4) el.feed.lastElementChild.remove();
+      setTimeout(() => li.remove(), 7000);
+    },
+  };
+})();
+
+// ---------- ปุ่มหน้าจอ ----------
+$("#startBtn").addEventListener("click", start);
+$("#againBtn").addEventListener("click", start);
+$("#pause").addEventListener("click", () => canvas.requestPointerLock?.());
+$("#ctrlText").textContent = mobile
+  ? "จอยซ้าย = เดิน · ลากจอขวา = หมุนกล้อง · ปุ่มยิงลากเล็งได้ · เก็บปืนด้วยปุ่ม \"เก็บ\" (กระสุน/ผ้าพันแผลเก็บอัตโนมัติ)"
+  : "WASD = เดิน · เมาส์ = เล็ง · คลิก = ยิง · Space = กระโดด/กางร่ม · E = เก็บ · R = รีโหลด · H = พันแผล";
+
+// ฉากหลังหน้าแรก: เกาะหมุนช้าๆ
+newMatch(1 + Math.floor(Math.random() * 99999));
+G.zoneWall.visible = false;
+
+// ใช้เฉพาะการทดสอบอัตโนมัติ (?test=1): เร่งเวลาเกม
+if (new URLSearchParams(location.search).has("test")) {
+  window.__skyCam = cam; window.__skyCamera = camera;
+  window.__skyFast = (sec) => { for (let i = 0; i < sec * 20 && running && !G.over; i++) step(0.05); return G.t; };
+}
+requestAnimationFrame(frame);

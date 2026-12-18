@@ -37,6 +37,17 @@ function Blog() {
       ],
       "link": "/games/little-meadow/"
     },
+    {
+      "id": 5,
+      "name": "SKYDROP — ร่มดิ่งเกาะร้าง",
+      "description": "เกม battle royale 3 มิติแนวการ์ตูน กระโดดร่มลงเกาะ เก็บอาวุธ หนีวงที่หดลง แข่งกับบอท 19 ตัวให้เหลือคนสุดท้าย เล่นบนมือถือได้",
+      "tags": [
+        "Battle Royale",
+        "Three.js",
+        "Mobile"
+      ],
+      "link": "/games/skydrop/"
+    },
   ];
 
   return (
