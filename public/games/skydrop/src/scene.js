@@ -37,7 +37,8 @@ function terrainMesh(world, seg) {
 const HOUSE_COLORS = [0xf2e3c6, 0xd7e6f0, 0xf0d0c0, 0xe2eccc];
 const ROOF_COLORS = [0xb5523b, 0x4f6d8f, 0x8a5a3c, 0x6b8f4f];
 
-function houseMesh(h) {
+const nightGlass = new THREE.MeshBasicMaterial({ color: 0xffd27a }); // หน้าต่างเปิดไฟตอนกลางคืน
+function houseMesh(h, night) {
   const grp = new THREE.Group();
   const height = h.top - h.base;
   const body = new THREE.Mesh(new THREE.BoxGeometry(h.w, height, h.d), lam(HOUSE_COLORS[h.color]));
@@ -59,7 +60,7 @@ function houseMesh(h) {
   roof.position.set(h.x, h.top, h.z);
   grp.add(roof);
   // ประตูและหน้าต่าง (แผ่นสีเข้มแปะผนัง)
-  const dark = lam(0x4a3a30), glass = lam(0x8fc3dc);
+  const dark = lam(0x4a3a30), glass = night ? nightGlass : lam(0x8fc3dc);
   const door = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2, 0.08), dark);
   door.position.set(h.x, h.base + 1.4, h.z + h.d / 2 + 0.03);
   grp.add(door);
@@ -90,20 +91,39 @@ function instanced(geo, mat, items, place) {
 /** สร้างฉากทั้งหมด คืนวัตถุที่เกมต้องขยับ */
 export function buildScene(world, { mobile }) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x9fd4f0);
-  scene.fog = new THREE.Fog(0x9fd4f0, 90, mobile ? 260 : 340);
-  scene.add(new THREE.HemisphereLight(0xdff2ff, 0x6a8a4a, 1.6));
-  const sun = new THREE.DirectionalLight(0xfff2d8, 1.6);
-  sun.position.set(80, 140, 40);
+  const tm = world.time ?? { sky: 0x9fd4f0, fogNear: 90, hemi: [0xdff2ff, 0x6a8a4a, 1.6], sun: [0xfff2d8, 1.6], sunPos: [80, 140, 40], water: 0x3fa7d6 };
+  scene.background = new THREE.Color(tm.sky);
+  scene.fog = new THREE.Fog(tm.sky, tm.fogNear, mobile ? 260 : 340);
+  scene.add(new THREE.HemisphereLight(...tm.hemi));
+  const sun = new THREE.DirectionalLight(...tm.sun);
+  sun.position.set(...tm.sunPos);
   scene.add(sun);
+  // ดวงอาทิตย์/ดวงจันทร์บนฟ้า (ไม่โดนหมอก) และดาวตอนกลางคืน — ขยับตามกล้องทุกเฟรม
+  const sky = new THREE.Group();
+  if (tm.disc) {
+    const [col, size] = tm.disc, len = Math.hypot(...tm.sunPos);
+    const disc = new THREE.Mesh(new THREE.SphereGeometry(size * 0.75, 16, 12), new THREE.MeshBasicMaterial({ color: col, fog: false }));
+    disc.position.set(...tm.sunPos.map((v) => (v / len) * 280)); // ใกล้กว่าระยะมองเห็นต่ำสุดของกล้อง (320)
+    sky.add(disc);
+  }
+  if (tm.night) {
+    const r = (i) => ((Math.sin(i * 127.1 + world.seed) * 43758.5453) % 1 + 1) % 1, stars = [];
+    for (let i = 0; i < 360; i++) {
+      const a = r(i) * Math.PI * 2, e = 0.12 + r(i + 999) * 1.35;
+      stars.push({ x: Math.cos(a) * Math.cos(e) * 290, y: Math.sin(e) * 290, z: Math.sin(a) * Math.cos(e) * 290, k: 0.7 + r(i + 77) * 0.8 });
+    }
+    sky.add(instanced(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }), stars,
+      (t, p, e, sc, i) => { p.set(t.x, t.y, t.z); e.set(i, i * 1.3, 0); sc.setScalar(t.k); }));
+  }
+  scene.add(sky);
 
   scene.add(terrainMesh(world, mobile ? 96 : 128));
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), lam(0x3fa7d6, { transparent: true, opacity: 0.88 }));
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), lam(tm.water, { transparent: true, opacity: 0.88 }));
   water.rotation.x = -Math.PI / 2;
   water.position.y = 0.05;
   scene.add(water);
 
-  for (const h of world.houses) scene.add(houseMesh(h));
+  for (const h of world.houses) scene.add(houseMesh(h, tm.night));
 
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.32, 1.6, 6);
   const crownGeo = new THREE.ConeGeometry(1.5, 3.4, 7);
@@ -137,7 +157,7 @@ export function buildScene(world, { mobile }) {
   tracers.frustumCulled = false;
   scene.add(tracers);
 
-  return { scene, sun, zoneWall, tracers, MAX_TR };
+  return { scene, sun, sky, zoneWall, tracers, MAX_TR };
 }
 
 // ---------- ตัวละคร (ประกอบจากกล่อง) ----------
@@ -244,7 +264,7 @@ export function makeLootMesh(item) {
 }
 
 // ของที่ใช้ร่วมกันทุกรอบ ห้ามทิ้ง
-const SHARED = new Set([...Object.values(geo), skin, pants, gunMat, packMat, shadowMat, ...Object.values(lootGeo), ...Object.values(lootMat), ringGeo, ...Object.values(ringMat), crossMat]);
+const SHARED = new Set([...Object.values(geo), skin, pants, gunMat, packMat, shadowMat, ...Object.values(lootGeo), ...Object.values(lootMat), ringGeo, ...Object.values(ringMat), crossMat, nightGlass]);
 
 /** คืนหน่วยความจำ GPU ของฉากรอบก่อน (ยกเว้นของที่ใช้ร่วมกัน) */
 export function disposeScene(scene) {

@@ -339,3 +339,15 @@ test("skydrop: เกาะสุ่มหลากหลาย — ทรง/�
   assert.equal(a.heightAt(12.3, -45.6), b.heightAt(12.3, -45.6));
   for (let s = 1; s <= 20; s++) assert.ok(W.makeWorld(s).loot.filter((l) => l.kind === "weapon").length >= 20, `เกาะ ${s} มีปืนน้อยเกินไป`);
 });
+
+test("skydrop: ช่วงเวลาของวัน — มีครบ 4 แบบ เกาะเดิมได้ช่วงเวลาเดิม", async () => {
+  const W = await import("../../../public/games/skydrop/lib/world.js");
+  const seen = new Set();
+  for (let s = 1; s <= 80; s++) seen.add(W.pickTime(s).id);
+  assert.deepEqual([...seen].sort(), W.TIMES.map((t) => t.id).sort());
+  assert.equal(W.pickTime(4242).id, W.pickTime(4242).id);
+  const w = W.makeWorld(3);
+  assert.equal(w.kind.time, w.time.id);
+  assert.ok(w.kind.name.endsWith(w.time.name), "ชื่อเกาะบอกช่วงเวลา");
+  for (const t of W.TIMES) assert.ok(t.sunPos[1] > 20, `${t.id}: แสงต้องมาจากด้านบน`);
+});

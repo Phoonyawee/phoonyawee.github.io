@@ -45,6 +45,19 @@ export const THEMES = [
   { id: "autumn", name: "ใบไม้เปลี่ยนสี", grass: 0x9cbf5a, grass2: 0x7a9a46, sand: 0xe8d49a, treeHue: 0.08, trees: 230 },
 ];
 
+/** ช่วงเวลาของวัน: สีฟ้า/หมอก/แสง ต่างกัน (เกาะเดิมได้ช่วงเวลาเดิมเสมอ) — w = โอกาสสุ่ม */
+export const TIMES = [
+  { id: "day", name: "กลางวัน", w: 4, sky: 0x9fd4f0, fogNear: 90, hemi: [0xdff2ff, 0x6a8a4a, 1.6], sun: [0xfff2d8, 1.6], sunPos: [80, 140, 40], water: 0x3fa7d6, disc: null },
+  { id: "morning", name: "เช้าตรู่", w: 2, sky: 0xc9dceb, fogNear: 60, hemi: [0xf4f1ea, 0x5f7a52, 1.45], sun: [0xffd8a8, 1.45], sunPos: [170, 55, -30], water: 0x5aa3c8, disc: [0xfff3d6, 9] },
+  { id: "sunset", name: "พระอาทิตย์ตก", w: 2, sky: 0xeea476, fogNear: 70, hemi: [0xffc9a6, 0x55465c, 1.2], sun: [0xff9550, 1.75], sunPos: [-170, 32, 70], water: 0x3c6f98, disc: [0xffc070, 12] },
+  { id: "night", name: "กลางคืน", w: 2, sky: 0x1a2a47, fogNear: 110, hemi: [0xa8bdea, 0x34405a, 1.25], sun: [0xc4d6ff, 1.0], sunPos: [-70, 150, -90], water: 0x1f3e5e, disc: [0xeef3ff, 6], night: true },
+];
+export function pickTime(seed) {
+  const t = rng(seed * 313 + 11)() * TIMES.reduce((a, x) => a + x.w, 0);
+  let acc = 0;
+  return TIMES.find((x) => (acc += x.w) > t) ?? TIMES[0];
+}
+
 /** ระยะแบบปรับสเกล (0 = ศูนย์กลางก้อนดิน, 1 = ขอบ) ของวงรีที่หมุนได้ */
 function lobe(x, z, cx, cz, rx, rz, rot) {
   const dx = x - cx, dz = z - cz, c = Math.cos(rot), s = Math.sin(rot);
@@ -87,7 +100,8 @@ export function makeTerrain(seed) {
     if (peak) hills += peak.h * Math.exp(-((x - peak.x) ** 2 + (z - peak.z) ** 2) / (peak.r * peak.r));
     return mask * mask * (3 + hills) - (1 - mask) * 4;
   };
-  return { heightAt, shape, theme, hasPeak: !!peak, name: `${shape.name}${peak ? "มีภูเขา" : ""} · ${theme.name}` };
+  const time = pickTime(seed);
+  return { heightAt, shape, theme, time, hasPeak: !!peak, name: `${shape.name}${peak ? "มีภูเขา" : ""} · ${theme.name} · ${time.name}` };
 }
 
 /** สัดส่วนพื้นดินที่เดินถึงกันจากผืนใหญ่สุด (ตรวจว่าเกาะไม่ขาดเป็นเกาะเล็กแยกกัน) */
@@ -149,7 +163,7 @@ const PLACE_NAMES = ["หมู่บ้านริมหาด", "ฟาร์
  */
 export function makeWorld(seed) {
   const r = rng(seed * 9973 + 17);
-  const { heightAt, shape, theme, name: kindName } = makeTerrain(seed);
+  const { heightAt, shape, theme, time, name: kindName } = makeTerrain(seed);
   const land = (x, z, min = 1.2) => heightAt(x, z) > min;
   const pick = (tries, ok) => {
     for (let i = 0; i < tries; i++) {
@@ -235,8 +249,8 @@ export function makeWorld(seed) {
     to: { x: dir.x * 230 + nrm.x * off, z: dir.z * 230 + nrm.z * off },
     alt: 110, speed: 34,
   };
-  const kind = { shape: shape.id, theme: theme.id, name: kindName };
-  return { seed, heightAt, houses, trees, rocks, loot, places, plane, covers, kind, theme };
+  const kind = { shape: shape.id, theme: theme.id, time: time.id, name: kindName };
+  return { seed, heightAt, houses, trees, rocks, loot, places, plane, covers, kind, theme, time };
 }
 
 // ---------- ชนสิ่งกีดขวาง ----------

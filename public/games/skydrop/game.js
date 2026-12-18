@@ -645,7 +645,9 @@ function updateCamera(dt) {
   camera.lookAt(target.x, target.y, target.z);
   cam.aim = norm(v3(target.x - pos.x, target.y - pos.y, target.z - pos.z));
   // แสงแดดตามผู้เล่น
-  G.sun.position.set(pivot.x + 80, 140, pivot.z + 40);
+  const sp = G.world.time.sunPos;
+  G.sun.position.set(pivot.x + sp[0], sp[1], pivot.z + sp[2]);
+  G.sky.position.copy(camera.position); // ฟ้า ดาว ดวงอาทิตย์ อยู่ไกลเสมอ
 }
 
 // ---------- เฟรม ----------
@@ -790,7 +792,7 @@ function coach(dt) {
     if (G.coachT > 0) return;
     G.coachNow = null; el.classList.remove("on");
   }
-  if (!p.alive) return;
+  if (!p.alive || G.t < 4.5) return; // ช่วงแรกจอแสดงชื่อเกาะอยู่
   const c = COACH.find((k) => !settings.coach.includes(k.id) && k.when(p));
   if (!c) return;
   settings.coach.push(c.id); saveSettings();
@@ -1079,7 +1081,7 @@ function renderSettings() {
   const cells = [[st.games, "รอบที่เล่น"], [st.wins, "ชนะ"], [st.kills, "ล้มรวม"], [st.bestRank ? `#${st.bestRank}` : "-", "อันดับดีสุด"], [st.bestKills, "ล้มมากสุด/รอบ"], [fmtTime(st.time), "เวลาเล่นรวม"]];
   $("#statGrid").replaceChildren(...cells.map(([v, k]) => { const el = document.createElement("div"); el.innerHTML = "<b></b><span></span>"; el.firstChild.textContent = v; el.lastChild.textContent = k; return el; }));
   if (dailyKind.date !== d) { dailyKind.date = d; dailyKind.name = makeTerrain(dailySeed(d)).name; }
-  $("#dailyNote").textContent = best ? `${dailyKind.name} · วันนี้ทำได้ดีสุด #${best.rank}` : `${dailyKind.name} · ทุกคนได้เกาะเดียวกัน`;
+  $("#dailyNote").textContent = best ? `${dailyKind.name} · วันนี้ทำได้ดีสุด #${best.rank}` : dailyKind.name;
 }
 for (const b of document.querySelectorAll("[data-q]")) {
   b.addEventListener("click", () => { settings.quality = b.dataset.q; saveSettings(); renderSettings(); });
