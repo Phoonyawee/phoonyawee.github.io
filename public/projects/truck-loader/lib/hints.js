@@ -58,6 +58,27 @@ export function candidateMoves(g, limit = MAX_MOVES) {
   return out;
 }
 
+/**
+ * ติดทาง: กล่องบนรถใบไหน (ที่ไม่มีอะไรทับ) ถ้ายกออกแล้วกล่องที่ยังวางไม่ได้จะมีที่วาง
+ * คืน [{ id, frees: [id...] }] เรียงจากกล่องเล็กก่อน (ยกง่าย เสียน้อย)
+ */
+export function unblockMoves(g, limit = 2) {
+  const left = g.level.boxes.filter((b) => !g.placed.has(b.id));
+  const stuck = left.filter((b) => !bestSpot(g, b));
+  if (!stuck.length) return [];
+  const out = [];
+  const removable = [...g.placed.keys()].filter((id) => !G.boxesOnTop(g, id).length)
+    .sort((a, b) => vol(g.placed.get(a).dims) - vol(g.placed.get(b).dims));
+  for (const id of removable) {
+    const p = G.remove(g, id, { record: false });
+    const frees = stuck.filter((b) => bestSpot(g, b)).map((b) => b.id);
+    G.place(g, id, p, { record: false });
+    if (frees.length) out.push({ id, frees });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 const cm = (n) => n * CELL_CM;
 /** อธิบายตำแหน่งเป็นคำ: ความสูง ระยะจากหัวรถ ระยะจากผนังขวา */
 export function placeText(m, bay) {
@@ -84,6 +105,7 @@ export function hintSnapshot(g) {
   if (s.kg && !s.balanced) issues.push(s.side < 0 ? "heavy_right" : "heavy_left");
   const moves = candidateMoves(g);
   if (left.length && !moves.length) issues.push("no_valid_move");
+  const unblock = left.length && (!moves.length || issues.includes("not_enough_space")) ? unblockMoves(g) : [];
   return {
     level: { name: level.kind ? level.name : `ด่าน ${level.id}: ${level.name}`, bay_cm: sizeText([level.bay.L, level.bay.W, level.bay.H]), rules: level.rules },
     progress: { loaded: s.loaded, total: s.total, box_pct: s.boxPct, stars: s.stars, kg: s.kg, total_kg: s.totalKg, side_tilt_pct: Math.round(s.side * 100), balanced: s.balanced },
@@ -94,6 +116,7 @@ export function hintSnapshot(g) {
       return { index: i, id: m.id, product: PRODUCTS[b.product].name, where: placeText(m, level.bay), from_full_solution: m.source === "solution", rules: rulesOf(b) };
     }),
     issues,
+    unblock: unblock.map((u) => ({ remove: u.id, product: PRODUCTS[boxOf(u.id).product].name, then_fits: u.frees })),
     _moves: moves, // ตำแหน่งจริงไว้ใช้บนหน้าเว็บ (ไม่ส่งให้ AI)
   };
 }
@@ -118,8 +141,11 @@ export function offlineHint(snap) {
     lines.unshift(`ลองวาง ${m.product} ${m.id} ${m.where}${m.from_full_solution ? " ตำแหน่งนี้ยังไปต่อจนครบได้" : ""}`);
     if (m.rules.length) lines.push(`กล่องนี้: ${m.rules.join(", ")}`);
   } else {
-    lines.unshift("ตอนนี้ไม่มีกล่องที่เหลือใบไหนวางลงได้ตามกติกา ลองยกกล่องด้านบนออกแล้วจัดใหม่ หรือกดย้อนกลับ");
+    lines.unshift("ตอนนี้ไม่มีกล่องที่เหลือใบไหนวางลงได้ตามกติกา");
   }
+  const u = snap.unblock?.[0];
+  if (u) lines.push(`ลองยก ${u.product} ${u.remove} ออก (คลิกกล่องบนรถ) แล้วจะมีที่ให้ ${u.then_fits.join(", ")}`);
+  else if (!m) lines.push("ลองยกกล่องด้านบนออกแล้วจัดใหม่ หรือกดย้อนกลับ");
   return { text: lines.join("\n"), move: m ? snap._moves[0] : null };
 }
 

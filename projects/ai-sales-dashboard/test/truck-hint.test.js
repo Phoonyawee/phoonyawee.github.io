@@ -47,6 +47,11 @@ test("ออกนอกเฉลยแล้ว: ยังแนะนำท่
   assert.ok(snap.issues.includes("trapped_space"));
   assert.ok(snap.issues.includes("no_valid_move"));
   assert.match(offlineHint(snap).text, /ไม่มีกล่องที่เหลือใบไหนวางลงได้/);
+  // ยก B02 (ใบบนสุด) ออกแล้ว B03 จะมีที่วาง
+  assert.deepEqual(snap.unblock, [{ remove: "B02", product: "ของกระป๋อง", then_fits: ["B03"] }]);
+  assert.match(offlineHint(snap).text, /ลองยก ของกระป๋อง B02 ออก \(คลิกกล่องบนรถ\) แล้วจะมีที่ให้ B03/);
+  assert.equal(g2.placed.get("B02").y, 2, "ทดลองยกแล้ววางคืนที่เดิม");
+  assert.deepEqual(checkHintPayload({ snapshot: publicSnapshot(snap) }).snapshot.unblock, snap.unblock);
   assert.match(offlineHint(snap).text, /ช่องว่างติดใต้กล่อง 4 ลิตร/);
   assert.equal(placeText({ x: 0, y: 2, z: 0, dims: [2, 2, 2] }, lv.bay), "บนชั้นสูง 20 ซม. ชิดหัวรถ ชิดผนังขวา ท่า 20×20×20 ซม. (ยาว×สูง×กว้าง)");
 });
@@ -78,6 +83,7 @@ test("payload คำใบ้: เก็บเฉพาะฟิลด์ที�
   assert.equal(normalizeHint({ hint: "x", move_index: 0.5 }, snapshot).move_index, -1);
   assert.equal(normalizeHint({ hint: "x", move_index: 0 }, snapshot).move_index, 0);
   assert.match(normalizeHint({}, snapshot).hint, /กล่องใหญ่/);
+  assert.equal(normalizeHint({ hint: "ตอนนี้ไม่มีท่าที่วางได้ (no_valid_move) และ trapped_space เยอะ ลองยก B02", move_index: -1 }, snapshot).hint, "ตอนนี้ไม่มีท่าที่วางได้ และ เยอะ ลองยก B02");
 });
 
 test("aiTruckHint: ส่ง system + structured outputs, อ่านคำตอบ และจัดการ refusal/รูปแบบเสีย", async () => {
