@@ -132,6 +132,29 @@ export function makeWorld(seed) {
   }
   loot.forEach((l, i) => { l.id = i + 1; l.y = heightAt(l.x, l.z); });
 
+  // ที่กำบังเตี้ย (ลังไม้ข้างบ้าน กำแพงหินกลางทุ่ง) สูงพอบังตัวตอนหมอบ ใช้เลขสุ่มแยก ไม่กระทบของเดิม
+  const rc = rng(seed * 131 + 7);
+  const covers = [];
+  const freeFor = (x, z, w, d) => clear(x, z, Math.max(w, d) / 2 + 1.5)
+    && loot.every((l) => Math.hypot(l.x - x, l.z - z) > Math.max(w, d) / 2 + 1.2)
+    && covers.every((c) => Math.abs(c.x - x) > (c.w + w) / 2 + 1.5 || Math.abs(c.z - z) > (c.d + d) / 2 + 1.5);
+  const addCover = (x, z, w, d, h, kind) => {
+    const hs = [[x - w / 2, z - d / 2], [x + w / 2, z - d / 2], [x - w / 2, z + d / 2], [x + w / 2, z + d / 2]].map(([a, b]) => heightAt(a, b));
+    if (Math.min(...hs) < 0.9 || Math.max(...hs) - Math.min(...hs) > 0.8 || !freeFor(x, z, w, d)) return;
+    covers.push({ x, z, w, d, base: Math.min(...hs) - 0.2, top: Math.max(...hs) + h, kind });
+  };
+  for (const h of houses) {
+    for (let j = 0; j < 2; j++) {
+      const a = rc() * Math.PI * 2, r0 = Math.max(h.w, h.d) / 2 + 3 + rc() * 4;
+      addCover(h.x + Math.cos(a) * r0, h.z + Math.sin(a) * r0, 1.3, 1.3, 1.25, "crate");
+    }
+  }
+  for (let i = 0; i < 45; i++) {
+    const a = rc() * Math.PI * 2, d = Math.sqrt(rc()) * ISLAND_R * 0.9;
+    const long = 3 + rc() * 3, along = rc() < 0.5;
+    addCover(Math.cos(a) * d, Math.sin(a) * d, along ? long : 0.6, along ? 0.6 : long, 1.3, "wall");
+  }
+
   // เส้นทางเครื่องบิน: ผ่านใกล้กลางเกาะ
   const ang = r() * Math.PI * 2, off = (r() - 0.5) * 80;
   const dir = { x: Math.cos(ang), z: Math.sin(ang) }, nrm = { x: -dir.z, z: dir.x };
@@ -140,7 +163,7 @@ export function makeWorld(seed) {
     to: { x: dir.x * 230 + nrm.x * off, z: dir.z * 230 + nrm.z * off },
     alt: 110, speed: 34,
   };
-  return { seed, heightAt, houses, trees, rocks, loot, places, plane };
+  return { seed, heightAt, houses, trees, rocks, loot, places, plane, covers };
 }
 
 // ---------- ชนสิ่งกีดขวาง ----------
@@ -159,6 +182,10 @@ export function makeColliders(world) {
   const all = [];
   for (const h of world.houses) {
     const o = { type: "box", x0: h.x - h.w / 2, x1: h.x + h.w / 2, z0: h.z - h.d / 2, z1: h.z + h.d / 2, y0: h.base, y1: h.top };
+    all.push(o); add(o, o.x0, o.z0, o.x1, o.z1);
+  }
+  for (const c of world.covers ?? []) {
+    const o = { type: "box", x0: c.x - c.w / 2, x1: c.x + c.w / 2, z0: c.z - c.d / 2, z1: c.z + c.d / 2, y0: c.base, y1: c.top, low: true };
     all.push(o); add(o, o.x0, o.z0, o.x1, o.z1);
   }
   for (const t of world.trees) {
@@ -265,7 +292,7 @@ export function rayWorld(world, cols, o, d, max) {
   return best <= max ? best : Infinity;
 }
 
-/** ray ชนตัวละคร (ทรงแคปซูลตั้ง สูง 1.8 รัศมี 0.45) คืน { t, head } หรือ null */
+/** ray ชนตัวละคร (ทรงกระบอกตั้ง สูง a.h (ปกติ 1.8 หมอบเตี้ยลง) รัศมี 0.45) คืน { t, head } หรือ null */
 export function rayActor(a, o, d, max, rad = 0.45) {
   // ระยะใกล้สุดระหว่างเส้นตรง (ray) กับแกนตั้งของตัวละคร
   const wx = o.x - a.x, wz = o.z - a.z;
@@ -280,6 +307,7 @@ export function rayActor(a, o, d, max, rad = 0.45) {
   const t = (along - Math.sqrt(rad * rad - miss * miss)) / hd;
   if (t < 0 || t > max) return null;
   const y = o.y + d.y * t;
-  if (y < a.y || y > a.y + 1.8) return null;
-  return { t, head: y > a.y + 1.5 };
+  const h = a.h ?? 1.8;
+  if (y < a.y || y > a.y + h) return null;
+  return { t, head: y > a.y + h - 0.3 };
 }

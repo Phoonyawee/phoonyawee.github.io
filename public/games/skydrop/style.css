@@ -65,6 +65,26 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 #flash.red { box-shadow: inset 0 0 120px 30px rgba(255,40,40,.75); }
 #flash.blue { box-shadow: inset 0 0 120px 30px rgba(47,107,255,.75); }
 
+/* ช่องปืน ท่าทาง ตัวเลขดาเมจ ทิศที่โดนยิง กล้องเล็ง */
+.slots { display: flex; gap: 4px; justify-content: flex-end; font-size: 11px; }
+.slots span { padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.12); opacity: .75; }
+.slots span.on { background: #ffd23f; color: #1b1b1b; text-shadow: none; opacity: 1; font-weight: 700; }
+.touch .slots { justify-content: flex-start; }
+#stance { position: absolute; left: 50%; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 40px); transform: translateX(-50%); font-size: 12px; background: rgba(10,20,30,.55); border-radius: 6px; padding: 0 8px; }
+#stance:empty { display: none; }
+#dmg .num { position: fixed; left: 0; top: 0; font-weight: 700; font-size: 18px; color: #fff; text-shadow: 0 1px 3px #000; will-change: transform; }
+#dmg .num.head { color: #ffb43c; font-size: 22px; }
+#dirs .dir { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+#dirs .dir i { position: absolute; left: -38px; top: -150px; width: 76px; height: 26px; border-top: 5px solid rgba(255,255,255,.8); border-radius: 50% 50% 0 0 / 100% 100% 0 0; }
+#dirs .dir.hurt i { border-top-color: #ff3b3b; border-top-width: 7px; filter: drop-shadow(0 0 4px rgba(255,0,0,.7)); }
+@media (max-height: 460px) { #dirs .dir i { top: -110px; } }
+#scope { display: none; position: absolute; inset: 0; background: radial-gradient(circle at 50% 50%, transparent 0, transparent 34vmin, rgba(0,0,0,.92) 34.4vmin); }
+#scope::before, #scope::after { content: ""; position: absolute; background: rgba(0,0,0,.75); }
+#scope::before { left: 50%; top: calc(50% - 34vmin); width: 1px; height: 68vmin; }
+#scope::after { top: 50%; left: calc(50% - 34vmin); height: 1px; width: 68vmin; }
+.scoped #scope { display: block; }
+.scoped #cross { opacity: .5; }
+
 /* ---------- ปุ่มมือถือ ---------- */
 #touch { position: fixed; inset: 0; z-index: 3; display: none; --sr: max(16px, env(safe-area-inset-right)); --sb: max(14px, env(safe-area-inset-bottom)); }
 .playing #touch { display: block; }
@@ -77,12 +97,17 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 .btn.reload { width: 52px; height: 52px; right: var(--sr); bottom: calc(var(--sb) + 40px); font-size: 11px; }
 .btn.heal { width: 54px; height: 54px; right: calc(var(--sr) + 184px); bottom: var(--sb); font-size: 11px; background: rgba(60,170,90,.5); }
 .btn.pickup { width: 66px; height: 66px; right: calc(var(--sr) + 96px); bottom: calc(var(--sb) + 156px); background: rgba(255,200,40,.7); color: #1b1b1b; }
-.air .btn.fire, .air .btn.reload, .air .btn.heal { display: none !important; }
+.btn.aim { width: 54px; height: 54px; right: calc(var(--sr) + 184px); bottom: calc(var(--sb) + 76px); font-size: 12px; }
+.btn.crouch { width: 50px; height: 50px; right: calc(var(--sr) + 250px); bottom: calc(var(--sb) + 8px); font-size: 11px; }
+.btn.swap { width: 64px; height: 40px; border-radius: 10px; left: max(14px, env(safe-area-inset-left)); right: auto; bottom: calc(var(--sb) + 128px); font-size: 11px; }
+.btn.aim.on, .btn.crouch.on { background: rgba(255,210,63,.75); color: #1b1b1b; }
+.air .btn.fire, .air .btn.reload, .air .btn.heal, .air .btn.aim, .air .btn.crouch, .air .btn.swap { display: none !important; }
 .joy { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 2px solid rgba(255,255,255,.5); background: rgba(255,255,255,.08); display: none; pointer-events: none; }
 .joy.on { display: block; }
 .knob { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px 0 0 -25px; border-radius: 50%; background: rgba(255,255,255,.55); }
 .touch .weapon { right: auto; left: max(14px, env(safe-area-inset-left)); text-align: left; }
-.touch .bottom { width: min(300px, 34vw); }
+.touch .bottom { width: min(280px, 30vw); bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 34px); }
+.touch #stance { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 70px); }
 /* มือถือ: ย้ายรายการล้มไปซ้ายบน ไม่ให้ทับปุ่ม */
 .touch #feed { position: fixed; left: max(10px, env(safe-area-inset-left)); top: 112px; align-items: flex-start; max-width: 40vw; }
 .touch .top-left { gap: 4px; }
@@ -101,6 +126,11 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 .note { font-size: 12px; opacity: .65; }
 .primary { font: 700 20px "Noto Sans Thai", sans-serif; background: #ffd23f; color: #2a1a05; border: 0; border-radius: 12px; padding: 12px 34px; cursor: pointer; box-shadow: 0 4px 0 #b8841f; margin: 6px 0; }
 .primary:active { transform: translateY(2px); box-shadow: 0 2px 0 #b8841f; }
+.opts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; margin: 4px 0 10px; font-size: 13px; }
+.opts span { opacity: .8; margin-right: 2px; }
+.opts button { font: 600 13px "Noto Sans Thai", sans-serif; background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+.opts button.on { background: #ffd23f; color: #2a1a05; border-color: #ffd23f; }
+.opts .snd { margin-left: 8px; }
 .back { display: block; width: fit-content; margin-left: auto; margin-right: auto; margin-top: 8px; color: #9fd4f0; font-size: 14px; }
 .rank b { display: block; font-size: 64px; color: #ffd23f; line-height: 1; }
 .rank span { opacity: .8; }
@@ -114,7 +144,8 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 @media (max-height: 460px) {
   .card { padding: 10px 18px; }
   .card h1 { font-size: 32px; letter-spacing: 4px; }
-  .card .badge, .card .note { display: none; }
+  .card .badge, .card .note, .card .sub { display: none; }
+  .opts { margin: 2px 0 6px; }
   .card p { font-size: 13px; }
   .primary { padding: 8px 28px; font-size: 18px; }
   .card p { margin: 6px 0; }

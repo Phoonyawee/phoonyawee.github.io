@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { makeWorld, makeColliders, moveCircle, rayWorld, rayActor, rng, SHORE } from "../../../public/games/skydrop/lib/world.js";
 import {
   WEAPONS, damageAt, applyDamage, spreadDir, makeCircles, zoneAt, ZONE_PHASES, ZONE_TOTAL, newKit, pickUp, reload,
-  dropsOf, isDry, lootValue, botNames,
+  dropsOf, isDry, lootValue, botNames, swapWeapon, otherReady, spreadMul, zoomOf, HEIGHT,
 } from "../../../public/games/skydrop/lib/rules.js";
-import { newBrain, chooseDrop, decide, engageRange } from "../../../public/games/skydrop/lib/bots.js";
+import { newBrain, chooseDrop, decide, engageRange, skillFor, fitFor, DIFFICULTY } from "../../../public/games/skydrop/lib/bots.js";
 
 test("skydrop: เกาะจากเลขเดียวกันได้ผลเหมือนเดิม และมีหมู่บ้าน ต้นไม้ ของ ครบ", () => {
   const a = makeWorld(42), b = makeWorld(42), c = makeWorld(43);
@@ -97,10 +97,16 @@ test("skydrop: เก็บปืน/กระสุน/เกราะ รี�
   assert.equal(k.mag, 30);
   assert.equal(k.ammo.light, 5);
   assert.equal(reload(k), null, "แม็กเต็มแล้ว");
-  // เปลี่ยนปืน: ปืนเดิมหล่นพร้อมกระสุนในแม็ก
+  // ปืนกระบอกที่สอง: ปืนเดิมย้ายไปช่อง 2 ไม่หล่น
   const res = pickUp(k, { kind: "weapon", weapon: "rifle", ammo: "heavy", amount: 30 });
   assert.equal(res.kit.weapon, "rifle");
-  assert.deepEqual(res.drop, { kind: "weapon", weapon: "smg", ammo: "light", amount: 30 });
+  assert.equal(res.drop, null);
+  assert.deepEqual(res.kit.other, { weapon: "smg", mag: 30 });
+  // กระบอกที่สาม: ปืนในมือหล่นพร้อมกระสุนในแม็ก
+  const res3 = pickUp(res.kit, { kind: "weapon", weapon: "pistol", ammo: "light", amount: 12 });
+  assert.equal(res3.kit.weapon, "pistol");
+  assert.deepEqual(res3.drop, { kind: "weapon", weapon: "rifle", ammo: "heavy", amount: 30 });
+  assert.deepEqual(res3.kit.other, { weapon: "smg", mag: 30 });
   // เกราะที่แย่กว่าไม่เก็บ
   k = pickUp(res.kit, { kind: "vest", amount: 50 }).kit;
   assert.equal(k.armor, 50);
@@ -108,6 +114,7 @@ test("skydrop: เก็บปืน/กระสุน/เกราะ รี�
   ({ kit: k } = pickUp(k, { kind: "bandage", amount: 2 }));
   const drops = dropsOf(k);
   assert.ok(drops.some((d) => d.kind === "weapon" && d.weapon === "rifle"));
+  assert.ok(drops.some((d) => d.kind === "weapon" && d.weapon === "smg"), "ปืนช่อง 2 ก็หล่นด้วย");
   assert.ok(drops.some((d) => d.kind === "bandage" && d.amount === 2));
   assert.ok(drops.some((d) => d.kind === "vest"));
   // ปืนหมดกระสุน: บอทอยากได้กระสุนมาก
@@ -170,4 +177,75 @@ test("skydrop: จุดกระโดดร่มอยู่บนบก ช�
   }
   const names = botNames(11, 19);
   assert.equal(new Set(names).size, 19);
+});
+
+test("skydrop เฟส 2: สลับปืน ปืนช่องสอง และของที่บอทอยากได้", () => {
+  let k = { ...newKit(), weapon: "smg", mag: 0, other: { weapon: "rifle", mag: 12 }, ammo: { light: 0, heavy: 0, shell: 0 } };
+  assert.equal(isDry(k), true);
+  assert.equal(otherReady(k), true);
+  const s2 = swapWeapon(k);
+  assert.equal(s2.weapon, "rifle");
+  assert.equal(s2.mag, 12);
+  assert.deepEqual(s2.other, { weapon: "smg", mag: 0 });
+  assert.deepEqual(swapWeapon(s2), k, "สลับสองครั้งกลับที่เดิม");
+  assert.equal(swapWeapon(newKit()), null);
+  // มีปืนช่องว่าง: ปืนอะไรก็น่าเก็บ ยกเว้นแบบที่มีแล้ว
+  k = { ...newKit(), weapon: "rifle", mag: 30 };
+  assert.ok(lootValue(k, { kind: "weapon", weapon: "pistol", amount: 12 }) > 0);
+  assert.equal(lootValue(k, { kind: "weapon", weapon: "rifle", amount: 30 }), 0);
+  // เต็มสองช่อง: เก็บเฉพาะที่ดีกว่ากระบอกที่แย่สุด
+  k = { ...k, other: { weapon: "pistol", mag: 12 } };
+  assert.ok(lootValue(k, { kind: "weapon", weapon: "smg", amount: 30 }) > 0);
+  assert.equal(lootValue(k, { kind: "weapon", weapon: "pistol", amount: 12 }), 0);
+  // กระสุนของปืนช่องสองก็นับว่ามีประโยชน์
+  assert.ok(lootValue(k, { kind: "ammo", ammo: "light", amount: 30 }) > 0);
+  assert.equal(lootValue(k, { kind: "ammo", ammo: "shell", amount: 10 }), 0);
+});
+
+test("skydrop เฟส 2: หมอบ/เล็งแม่นขึ้น ตัวเตี้ยลงหลบหลังที่กำบังได้", () => {
+  assert.ok(spreadMul({ aim: true }) < spreadMul({}));
+  assert.ok(spreadMul({ crouch: true }) < spreadMul({}));
+  assert.ok(spreadMul({ moving: true }) > spreadMul({}));
+  assert.ok(spreadMul({ bot: true }) > spreadMul({}));
+  assert.ok(zoomOf("rifle") > zoomOf("smg") && zoomOf("fist") === 1);
+  // ตัวหมอบ: กระสุนที่เล็งระดับอกคนยืนผ่านเหนือหัว
+  const stand = { x: 0, y: 0, z: 10, h: HEIGHT.stand }, crouch = { ...stand, h: HEIGHT.crouch };
+  const o = { x: 0, y: 1.4, z: 0 }, d = { x: 0, y: 0, z: 1 };
+  assert.ok(rayActor(stand, o, d, 50));
+  assert.equal(rayActor(crouch, o, d, 50), null);
+  assert.equal(rayActor(crouch, { x: 0, y: 1.0, z: 0 }, d, 50).head, true);
+  // เกาะมีที่กำบังเตี้ย สูงกว่าตัวตอนหมอบแต่เตี้ยกว่าตอนยืน และบังกระสุน
+  const w = makeWorld(42), cols = makeColliders(w);
+  assert.ok(w.covers.length >= 30, `ที่กำบัง ${w.covers.length}`);
+  for (const c of w.covers) {
+    const h = c.top - w.heightAt(c.x, c.z);
+    assert.ok(h > HEIGHT.crouch - 0.1 && h < HEIGHT.stand, `สูง ${h}`);
+    assert.ok(w.loot.every((l) => Math.hypot(l.x - c.x, l.z - c.z) > 1), "ไม่ทับของ");
+  }
+  const c = w.covers.find((q) => q.kind === "wall" && q.w > q.d) ?? w.covers[0];
+  const g = w.heightAt(c.x, c.z);
+  const t = rayWorld(w, cols, { x: c.x, y: g + 0.8, z: c.z - 3 }, { x: 0, y: 0, z: 1 }, 10);
+  assert.ok(t < 3, `กระสุนต้องชนที่กำบัง (${t})`);
+});
+
+test("skydrop เฟส 2: ระดับความยาก และบอทเลือกปืน/หมอบ", () => {
+  const count = (diff) => { const c = [0, 0, 0]; for (let i = 0; i < 19; i++) c[skillFor(i, 19, diff)]++; return c; };
+  const e = count("easy"), n = count("normal"), h = count("hard");
+  assert.equal(e[2], 0, "ง่าย: ไม่มีบอทเก่งสุด");
+  assert.ok(h[2] > n[2] && n[2] > e[2]);
+  assert.ok(DIFFICULTY.hard.dmg > DIFFICULTY.easy.dmg);
+  assert.ok(newBrain(rng(1), 2, "hard").dmg > newBrain(rng(1), 2, "easy").dmg);
+  assert.ok(fitFor("shotgun", 5) > fitFor("rifle", 5));
+  assert.ok(fitFor("rifle", 50) > fitFor("shotgun", 50));
+
+  const w = makeWorld(3), r = rng(2), cs = makeCircles(3, w.heightAt), zone = zoneAt(cs, 10);
+  const sense = (extra) => ({ now: 10, zone, enemy: null, loot: [], heightAt: w.heightAt, ...extra });
+  const bot = { id: 1, x: cs[1].x, z: cs[1].z, hp: 100, kit: { ...newKit(), weapon: "shotgun", mag: 5, other: { weapon: "rifle", mag: 30 } } };
+  const far = { id: 2, x: bot.x + 45, z: bot.z, alive: true };
+  assert.equal(decide(bot, newBrain(r, 2), sense({ enemy: { a: far, dist: 45 } }), r).swap, true, "ศัตรูไกล: เปลี่ยนเป็นไรเฟิล");
+  const dryBot = { ...bot, kit: { ...bot.kit, mag: 0 } };
+  assert.equal(decide(dryBot, newBrain(r, 0), sense({}), r).swap, true, "ลูกซองหมด: สลับ");
+  const hurt = { ...bot, hp: 30, kit: { ...bot.kit, bandages: 1 } };
+  const plan = decide(hurt, newBrain(r), sense({}), r);
+  assert.equal(plan.heal && plan.crouch, true, "พันแผลแบบหมอบ");
 });

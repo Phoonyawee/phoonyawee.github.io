@@ -1,5 +1,5 @@
 // สมองบอทของ SKYDROP: ตัดสินใจล้วนๆ (ไม่มี DOM/Three.js) เกมเป็นผู้เดิน เล็ง และยิงตามที่บอทสั่ง
-import { WEAPONS, lootValue, isDry } from "./rules.js";
+import { WEAPONS, lootValue, isDry, otherReady } from "./rules.js";
 
 /** ฝีมือบอท: react = วินาทีก่อนยิงนัดแรก, err = องศาเล็งพลาด, burst = วินาทีที่กดยิงต่อเนื่อง */
 export const SKILLS = [
@@ -8,12 +8,28 @@ export const SKILLS = [
   { react: [0.4, 0.7], err: 2.4, burst: [0.6, 1.2], pause: [0.3, 0.6], dmg: 0.8 },
 ];
 
+/** ระดับความยาก: สัดส่วนฝีมือบอท (ระดับ 0/1/2) และตัวคูณดาเมจ */
+export const DIFFICULTY = {
+  easy: { name: "ง่าย", mix: [0.7, 0.3, 0], dmg: 0.75 },
+  normal: { name: "ปกติ", mix: [0.37, 0.42, 0.21], dmg: 1 },
+  hard: { name: "ยาก", mix: [0.1, 0.4, 0.5], dmg: 1.25 },
+};
+
+/** ฝีมือของบอทลำดับที่ i (0..n-1) ตามระดับความยาก (กระจายตามสัดส่วนแบบคงที่) */
+export function skillFor(i, n, diff = "normal") {
+  const mix = (DIFFICULTY[diff] ?? DIFFICULTY.normal).mix;
+  const k = (i + 0.5) / n;
+  return k < mix[0] ? 0 : k < mix[0] + mix[1] ? 1 : 2;
+}
+
 const between = (r, [a, b]) => a + r() * (b - a);
 const dist2 = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
-export function newBrain(r, skill = 1) {
+export function newBrain(r, skill = 1, diff = "normal") {
   return {
     skill: SKILLS[skill],
+    dmg: SKILLS[skill].dmg * (DIFFICULTY[diff] ?? DIFFICULTY.normal).dmg,
+    crouchy: skill === 2 ? 0.5 : skill === 1 ? 0.25 : 0, // โอกาสหมอบยิง
     mode: "loot",
     seenId: null, reactAt: 0,
     burstUntil: 0, pauseUntil: 0,
@@ -50,6 +66,13 @@ export function chooseDrop(world, r) {
   return { ...spot, exit };
 }
 
+/** ปืนนี้เหมาะกับระยะนี้แค่ไหน (มากกว่า = ดีกว่า) */
+export function fitFor(weapon, dist) {
+  if (weapon === "fist") return 0;
+  const near = { shotgun: 5, smg: 4, pistol: 2, rifle: 2 }, mid = { smg: 4, rifle: 4, pistol: 3, shotgun: 1 }, far = { rifle: 5, smg: 2, pistol: 2, shotgun: 0 };
+  return (dist < 10 ? near : dist < 28 ? mid : far)[weapon];
+}
+
 /** ระยะที่บอทอยากยิงด้วยอาวุธนี้ */
 export function engageRange(weapon) {
   if (weapon === "fist") return 22;
@@ -76,9 +99,14 @@ function zonePoint(zone, r, heightAt, k = 0.6) {
  */
 export function decide(bot, brain, sense, r = Math.random) {
   const { now, zone, enemy, loot, heightAt } = sense;
-  const out = { mode: "roam", goto: null, look: null, fire: false, heal: false, pickup: null, run: false };
+  const out = { mode: "roam", goto: null, look: null, fire: false, heal: false, pickup: null, run: false, swap: false, crouch: false };
   const kit = bot.kit;
   const dry = isDry(kit);
+  // ปืนที่ถือหมดกระสุนแต่อีกกระบอกยังมี: สลับ
+  if (dry && otherReady(kit)) out.swap = true;
+  else if (enemy && otherReady(kit) && now > (brain.swapAt ?? 0) && fitFor(kit.other.weapon, enemy.dist) > fitFor(kit.weapon, enemy.dist) + 1) {
+    out.swap = true; brain.swapAt = now + 3;
+  }
   const arm = dry ? "fist" : kit.weapon; // ปืนหมดกระสุน = สู้ระยะประชิดเหมือนมือเปล่า
 
   // ติดอยู่กับที่นานเกินไป: เดินหลบไปด้านข้างสักพัก
@@ -111,7 +139,9 @@ export function decide(bot, brain, sense, r = Math.random) {
         brain.pauseUntil = brain.burstUntil + between(r, brain.skill.pause);
       }
       out.fire = now < brain.burstUntil;
+      if (out.fire && now > (brain.crouchUntil ?? 0) + 1 && r() < brain.crouchy * 0.3) brain.crouchUntil = now + 1.5 + r() * 1.5;
     }
+    out.crouch = now < (brain.crouchUntil ?? 0) && arm !== "fist";
     // ขยับ: เข้าหา/ถอย + เดินส่ายข้าง
     const want = preferRange[arm] ?? 12;
     const dx = enemy.a.x - bot.x, dz = enemy.a.z - bot.z, d = Math.max(0.01, enemy.dist);
@@ -128,7 +158,7 @@ export function decide(bot, brain, sense, r = Math.random) {
 
   // รักษาตัว (เมื่อไม่มีศัตรูใกล้)
   if (bot.hp < 50 && kit.bandages > 0 && !(outsideNow && zone.dps * 2.5 > 6)) {
-    out.mode = "heal"; out.heal = true;
+    out.mode = "heal"; out.heal = true; out.crouch = true;
     brain.mode = out.mode;
     return out;
   }

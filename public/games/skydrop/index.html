@@ -14,6 +14,7 @@
   <canvas id="view" aria-label="ฉากเกม"></canvas>
 
   <div id="hud" hidden>
+    <div id="scope"></div>
     <div class="top-left">
       <div class="pill"><b id="alive">20</b> คนที่เหลือ</div>
       <div class="pill"><b id="kills">0</b> ล้มคู่แข่ง</div>
@@ -25,6 +26,9 @@
       <ul id="feed" aria-live="polite"></ul>
     </div>
     <div id="cross"></div>
+    <div id="dirs"></div>
+    <div id="dmg"></div>
+    <div id="stance"></div>
     <div id="prompt"></div>
     <div id="warn" hidden>อยู่นอกวง! วิ่งเข้าวงสีฟ้า</div>
     <div id="healBar" hidden><i></i><span>กำลังพันแผล…</span></div>
@@ -35,6 +39,7 @@
       </div>
     </div>
     <div class="weapon">
+      <div class="slots"><span id="slot0">1 ว่าง</span><span id="slot1">2 ว่าง</span></div>
       <b id="wName">มือเปล่า</b>
       <span id="wAmmo"></span>
       <span id="bandages"></span>
@@ -50,6 +55,9 @@
     <button class="btn reload" data-act="reload">รีโหลด</button>
     <button class="btn heal" data-act="heal">พันแผล</button>
     <button class="btn pickup" data-act="pickup" hidden>เก็บ</button>
+    <button class="btn aim" data-act="aim">เล็ง</button>
+    <button class="btn crouch" data-act="crouch">หมอบ</button>
+    <button class="btn swap" data-act="swap" hidden>สลับปืน</button>
   </div>
 
   <section id="title" class="screen">
@@ -58,6 +66,11 @@
       <h1>SKYDROP</h1>
       <p class="sub">ร่มดิ่งเกาะร้าง</p>
       <p>กระโดดร่มลงเกาะ เก็บอาวุธและของ หลบวงสีฟ้าที่หดลงเรื่อยๆ แล้วเป็นคนสุดท้ายที่ยืนอยู่จาก 20 คน</p>
+      <div class="opts">
+        <span>ความเก่งของบอท</span>
+        <button data-diff="easy">ง่าย</button><button data-diff="normal">ปกติ</button><button data-diff="hard">ยาก</button>
+        <button id="soundBtn" class="snd">🔊 เสียงเปิด</button>
+      </div>
       <button id="startBtn" class="primary">เริ่มเกม</button>
       <p class="ctrl" id="ctrlText"></p>
       <p class="note">ภาพการ์ตูน ไม่มีเลือด · คู่แข่งทั้งหมดเป็นบอท (ชื่อสมมติ) · แนะนำให้ถือมือถือแนวนอน</p>
@@ -68,7 +81,7 @@
   <section id="end" class="screen" hidden>
     <div class="card">
       <h2 id="endTitle">จบเกมแล้ว</h2>
-      <div class="rank"><b id="endRank">#1</b><span id="endOf">จาก 20 คน</span></div>
+      <div class="rank"><b id="endRank">#1</b><span id="endOf">จาก 20 คน</span> · <span id="endDiff"></span></div>
       <div class="stats">
         <div><b id="endKills">0</b><span>ล้มคู่แข่ง</span></div>
         <div><b id="endTime">0:00</b><span>เวลารอด</span></div>

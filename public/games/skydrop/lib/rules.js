@@ -16,6 +16,22 @@ export const MAX_ARMOR = 100;
 export const ARMOR_SHARE = 0.6; // เกราะรับดาเมจ 60% จนกว่าเกราะจะหมด
 export const BANDAGE = { heal: 25, max: 100, time: 2.5 };
 
+// ท่าทาง: ความสูงตัว (ใช้ตอนโดนยิง) ความเร็ว และความแม่นยำ
+export const HEIGHT = { stand: 1.8, crouch: 1.15 };
+export const SPEED = { walk: 5.2, sprint: 7.4, crouch: 2.9, aim: 3.1 };
+/** ซูมตอนเล็ง: ไรเฟิลมีกล้อง (ซูมมาก) ปืนอื่นซูมเล็กน้อย */
+export const zoomOf = (weapon) => (weapon === "rifle" ? 2.4 : weapon === "fist" ? 1 : 1.35);
+
+/** ตัวคูณความกระจาย: เล็งและหมอบแม่นขึ้น วิ่ง/ลอยกลางอากาศแย่ลง */
+export function spreadMul({ bot = false, moving = false, air = false, crouch = false, aim = false }) {
+  let k = bot ? 1.5 : 1;
+  if (moving) k *= aim ? 1.25 : 1.5;
+  if (air) k *= 2;
+  if (crouch) k *= 0.7;
+  if (aim) k *= 0.5;
+  return k;
+}
+
 /** ดาเมจตามระยะ: เต็มจนถึง range แล้วลดลงเหลือ 50% ที่ระยะ max (เกิน max ไม่โดน) */
 export function damageAt(weapon, dist, head = false) {
   const w = WEAPONS[weapon];
@@ -97,19 +113,22 @@ export const ZONE_TOTAL = ZONE_PHASES.reduce((s, p) => s + p.wait + p.shrink, 0)
 export const outside = (z, x, zz) => Math.hypot(x - z.x, zz - z.z) > z.r;
 
 // ---------- กระเป๋าและการเก็บของ ----------
-export const newKit = () => ({ weapon: "fist", mag: 0, ammo: { light: 0, heavy: 0, shell: 0 }, bandages: 0, armor: 0, hp: MAX_HP });
+// kit.weapon/kit.mag = ปืนที่ถืออยู่ · kit.other = ปืนช่องที่สอง { weapon, mag } หรือ null
+export const newKit = () => ({ weapon: "fist", mag: 0, other: null, ammo: { light: 0, heavy: 0, shell: 0 }, bandages: 0, armor: 0, hp: MAX_HP });
+export const RANK = { fist: 0, pistol: 1, shotgun: 2, smg: 3, rifle: 4 };
 
 /**
- * เก็บของ: คืน { kit, drop } drop = ของที่ทิ้งลงพื้นแทน (เช่น อาวุธเดิมเมื่อเก็บอาวุธใหม่) หรือ null
+ * เก็บของ: คืน { kit, drop } drop = ของที่ทิ้งลงพื้นแทน หรือ null
+ * ปืน: ถ้ายังมีช่องว่าง ปืนเดิมย้ายไปช่องสอง ถ้าเต็มแล้ว ปืนที่ถืออยู่หล่นลงพื้น
  * อาวุธใหม่มาพร้อมกระสุนในแม็ก + กระสุนสำรองตาม amount
  */
 export function pickUp(kit, item) {
-  const k = { ...kit, ammo: { ...kit.ammo } };
+  const k = { ...kit, other: kit.other ? { ...kit.other } : null, ammo: { ...kit.ammo } };
   let drop = null;
   if (item.kind === "weapon") {
     if (k.weapon !== "fist") {
-      const old = WEAPONS[k.weapon];
-      drop = { kind: "weapon", weapon: k.weapon, ammo: old.ammo, amount: k.mag };
+      if (!k.other) k.other = { weapon: k.weapon, mag: k.mag };
+      else drop = { kind: "weapon", weapon: k.weapon, ammo: WEAPONS[k.weapon].ammo, amount: k.mag };
     }
     const w = WEAPONS[item.weapon];
     k.weapon = item.weapon;
@@ -127,6 +146,12 @@ export function pickUp(kit, item) {
   return { kit: k, drop, useless: false };
 }
 
+/** สลับปืนสองช่อง: คืน kit ใหม่ หรือ null ถ้ามีปืนกระบอกเดียว */
+export function swapWeapon(kit) {
+  if (!kit.other) return null;
+  return { ...kit, weapon: kit.other.weapon, mag: kit.other.mag, other: { weapon: kit.weapon, mag: kit.mag } };
+}
+
 /** เติมกระสุน: คืน kit ใหม่ หรือ null ถ้าเติมไม่ได้ */
 export function reload(kit) {
   const w = WEAPONS[kit.weapon];
@@ -135,10 +160,12 @@ export function reload(kit) {
   return { ...kit, mag: kit.mag + n, ammo: { ...kit.ammo, [w.ammo]: kit.ammo[w.ammo] - n } };
 }
 
-/** ของที่หล่นเมื่อแพ้: อาวุธ กระสุน ผ้าพันแผล เกราะ (ถ้ามี) */
+/** ของที่หล่นเมื่อแพ้: อาวุธทั้งสองช่อง กระสุน ผ้าพันแผล เกราะ (ถ้ามี) */
 export function dropsOf(kit) {
   const out = [];
-  if (kit.weapon !== "fist") out.push({ kind: "weapon", weapon: kit.weapon, ammo: WEAPONS[kit.weapon].ammo, amount: kit.mag });
+  for (const g of [{ weapon: kit.weapon, mag: kit.mag }, kit.other]) {
+    if (g && g.weapon !== "fist") out.push({ kind: "weapon", weapon: g.weapon, ammo: WEAPONS[g.weapon].ammo, amount: g.mag });
+  }
   for (const [ammo, n] of Object.entries(kit.ammo)) if (n > 0) out.push({ kind: "ammo", ammo, amount: n });
   if (kit.bandages) out.push({ kind: "bandage", amount: kit.bandages });
   if (kit.armor >= 20) out.push({ kind: "vest", amount: Math.round(kit.armor) });
@@ -154,17 +181,21 @@ export function lootLabel(item) {
 
 /** ปืนที่ไม่เหลือกระสุนเลย (ทั้งในแม็กและสำรอง) ใช้ได้แค่ตีระยะประชิด */
 export const isDry = (kit) => kit.weapon !== "fist" && kit.mag <= 0 && !kit.ammo[WEAPONS[kit.weapon].ammo];
+/** ปืนช่องสองยังมีกระสุน (ควรสลับไปใช้เมื่อปืนที่ถือหมด) */
+export const otherReady = (kit) => !!kit.other && kit.other.weapon !== "fist" && (kit.other.mag > 0 || kit.ammo[WEAPONS[kit.other.weapon].ammo] > 0);
 
 /** ค่าความน่าสนใจของของ (บอทใช้เลือกของ) */
 export function lootValue(kit, item) {
-  const dry = isDry(kit);
+  const dry = isDry(kit) && !otherReady(kit);
+  const held = [kit.weapon, kit.other?.weapon].filter((w) => w && w !== "fist");
   if (item.kind === "weapon") {
-    const rank = { fist: 0, pistol: 1, shotgun: 2, smg: 3, rifle: 4 };
-    if (dry && item.amount > 0 && item.weapon !== kit.weapon) return 9 + rank[item.weapon];
-    return rank[item.weapon] > rank[kit.weapon] ? 10 + rank[item.weapon] : 0;
+    if (dry && item.amount > 0 && !held.includes(item.weapon)) return 9 + RANK[item.weapon];
+    if (held.includes(item.weapon)) return 0;
+    if (held.length < 2) return 10 + RANK[item.weapon]; // ยังมีช่องว่าง
+    return RANK[item.weapon] > Math.min(...held.map((w) => RANK[w])) ? 10 + RANK[item.weapon] : 0;
   }
   if (item.kind === "ammo") {
-    if (WEAPONS[kit.weapon].ammo !== item.ammo) return 0;
+    if (!held.some((w) => WEAPONS[w].ammo === item.ammo)) return 0;
     return dry ? 14 : kit.ammo[item.ammo] < 60 ? 6 : 0;
   }
   if (item.kind === "bandage") return kit.bandages < 4 ? 4 : 0;

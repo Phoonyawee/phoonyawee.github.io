@@ -114,6 +114,13 @@ export function buildScene(world, { mobile }) {
   scene.add(instanced(new THREE.IcosahedronGeometry(1, 0), lam(0x9b968c, { flatShading: true }), world.rocks,
     (k, p, e, s, i) => { p.set(k.x, k.y - k.r * 0.25, k.z); e.set(i, i * 2, 0); s.set(k.r, k.r * 0.75, k.r); }));
 
+  // ที่กำบัง: ลังไม้และกำแพงหิน
+  const crates = world.covers.filter((c) => c.kind === "crate"), walls = world.covers.filter((c) => c.kind === "wall");
+  const box1 = new THREE.BoxGeometry(1, 1, 1);
+  if (crates.length) scene.add(instanced(box1, lam(0xa8743f), crates, (c, p, e, s) => { p.set(c.x, (c.base + c.top) / 2, c.z); s.set(c.w, c.top - c.base, c.d); }));
+  if (crates.length) scene.add(instanced(new THREE.BoxGeometry(1.04, 0.12, 1.04), lam(0x6e4a26), crates, (c, p, e, s) => { p.set(c.x, c.top - 0.06, c.z); s.set(c.w, 1, c.d); }));
+  if (walls.length) scene.add(instanced(box1, lam(0x9d9a92, { flatShading: true }), walls, (c, p, e, s) => { p.set(c.x, (c.base + c.top) / 2, c.z); s.set(c.w, c.top - c.base, c.d); }));
+
   // วงปลอดภัย: ผนังโปร่งสีฟ้า (ปรับขนาดทุกเฟรม)
   const zoneWall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 120, 64, 1, true),
     new THREE.MeshBasicMaterial({ color: 0x3d7dff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, fog: false }));
@@ -175,8 +182,12 @@ export function makeActorMesh(color, isPlayer) {
 export function poseActor(m, a, t) {
   m.root.position.set(a.x, a.y, a.z);
   m.body.rotation.y = a.yaw;
-  const swing = a.moving && a.phase === "ground" ? Math.sin(t * 11 + a.id) * 0.6 : 0;
-  m.legL.rotation.x = swing; m.legR.rotation.x = -swing;
+  if (!a.alive) return; // ท่าล้มตั้งไว้ตอนแพ้แล้ว
+  const crouch = a.crouch && a.phase === "ground";
+  m.body.position.y = crouch ? -0.5 : 0;
+  const swing = a.moving && a.phase === "ground" ? Math.sin(t * (a.sprint ? 15 : crouch ? 7 : 11) + a.id) * (crouch ? 0.25 : 0.6) : 0;
+  m.legL.rotation.x = swing + (crouch ? -1.25 : 0); m.legR.rotation.x = -swing + (crouch ? -1.25 : 0);
+  m.legL.position.z = m.legR.position.z = crouch ? 0.22 : 0;
   const armed = a.kit.weapon !== "fist";
   m.gun.visible = armed;
   if (a.phase === "fall") {
