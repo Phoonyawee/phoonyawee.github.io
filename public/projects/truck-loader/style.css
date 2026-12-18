@@ -184,6 +184,13 @@ button { font: inherit; color: var(--text-primary); }
 body.cvd { --good: #0072b2; --critical: #d55e00; }
 @media (prefers-color-scheme: dark) { body.cvd { --good: #56b4e9; --critical: #e69f00; } }
 
+/* คำใบ้ */
+.mode-pill { display: inline-block; font-size: 12px; padding: 2px 10px; border-radius: 99px; background: var(--surface-2); color: var(--text-secondary); border: 1px solid var(--line); }
+.mode-pill.on { background: var(--accent-soft); color: var(--accent); border-color: currentColor; }
+.hint-box { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); white-space: pre-line; min-height: 48px; }
+.hint-box.busy { color: var(--text-secondary); }
+.small-note { font-size: 12px; margin-top: 10px; }
+
 @media (max-width: 900px) {
   .top { padding: 10px 14px; }
   .layout { grid-template-columns: minmax(0, 1fr); height: auto; padding: 12px; gap: 12px; }

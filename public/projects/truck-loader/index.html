@@ -77,6 +77,7 @@
       <div class="row">
         <button type="button" class="btn ghost small" data-action="undo" id="undoBtn">ย้อนกลับ</button>
         <button type="button" class="btn ghost small" data-action="reset">เริ่มด่านนี้ใหม่</button>
+        <button type="button" class="btn ghost small" data-action="hint">ขอคำใบ้</button>
         <button type="button" class="btn ghost small" data-action="helper">ตัวช่วยจัดของ</button>
       </div>
     </section>
@@ -133,6 +134,7 @@
   </ul>
   <p><b>ดาว</b> ★ ขึ้นรถได้ 75% ของปริมาตรกล่อง · ★★ 90% · ★★★ ครบทุกกล่องและรถสมดุล (ทุกด่านมีวิธีจัดให้ครบ)</p>
   <p><b>ด่านประจำวันและด่านสุ่ม</b> อยู่ในปุ่ม "เลือกด่าน" จบแล้วกด "แชร์ผล" ส่งลิงก์ให้เพื่อนเล่นด่านเดียวกันได้</p>
+  <p><b>ขอคำใบ้</b> ระบบดูสภาพรถแล้วแนะนำกล่องถัดไปพร้อมตำแหน่ง กด "แสดงตำแหน่งบนรถ" แล้วกดวางเอง (พิมพ์คีย์เวิร์ดสาธิตเพื่อให้ AI อธิบายและตอบคำถาม วันละ 10 ครั้ง)</p>
   <p><b>ตั้งค่า</b> เปิด/ปิดเสียง, สีสำหรับผู้ที่แยกสียาก, และเริ่มบทสอนใหม่</p>
   <p><b>ตัวช่วยจัดของ</b> ให้ระบบลองจัดให้ดูเป็นขั้นๆ หรือดูเฉลย ระหว่างดู ของที่คุณจัดไว้ไม่หาย</p>
   <div class="row end"><button type="button" class="btn" data-close>เริ่มเล่น</button></div>
@@ -159,6 +161,19 @@
   <p class="hint num" id="solveResult" role="status"></p>
 </dialog>
 
+<dialog id="hintDlg" class="dlg" aria-labelledby="hintTitle">
+  <div class="dlg-head"><h2 id="hintTitle">คำใบ้</h2><button type="button" class="x" data-close aria-label="ปิด">×</button></div>
+  <p class="mode-pill" id="hintMode"></p>
+  <div class="hint-box" id="hintText" role="status" aria-live="polite"></div>
+  <div class="row"><button type="button" class="btn" data-action="hint-show" id="hintShow" hidden>แสดงตำแหน่งบนรถ</button></div>
+  <form class="code-form" id="hintForm">
+    <label for="hintInput" id="hintLabel"></label>
+    <div class="row"><input id="hintInput" maxlength="200" autocomplete="off" enterkeyhint="send"><button type="submit" class="btn ghost" id="hintAsk">ถาม</button></div>
+    <p class="hint err" id="hintError" role="alert"></p>
+  </form>
+  <p class="hint small-note">ระบบคำนวณตำแหน่งที่วางได้ตามกติกาเอง AI แค่เรียบเรียงคำใบ้และเลือกหนึ่งท่าจากรายการ คุณเป็นคนกดวางเอง · ส่งเฉพาะข้อมูลเกม (ขนาดกล่อง ตำแหน่ง น้ำหนัก) ไม่มีข้อมูลส่วนตัว</p>
+</dialog>
+
 <dialog id="settingsDlg" class="dlg" aria-labelledby="settingsTitle">
   <div class="dlg-head"><h2 id="settingsTitle">ตั้งค่า</h2><button type="button" class="x" data-close aria-label="ปิด">×</button></div>
   <label class="opt-row"><input type="checkbox" id="optSound"><span><b>เสียงประกอบ</b><span class="hint">เสียงตอนวาง หยิบ หมุน และจบด่าน</span></span></label>
@@ -170,6 +185,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" hidden></div>
+<script src="config.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

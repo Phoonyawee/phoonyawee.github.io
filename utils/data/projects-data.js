@@ -3,8 +3,8 @@ export const projectsData = [
     id: 11,
     name: "Truck Loader",
     description:
-      "A 3D puzzle game about loading a delivery truck. Turn and flip each box and stack it so everything fits. Later levels add real loading rules: liquids stay upright, nothing goes on fragile boxes, boxes for the first stop must be easy to unload, and the truck must stay balanced. A built-in helper can work out a layout and replay it step by step. Works with a mouse, keyboard or touch screen.",
-    tools: ["JavaScript", "Three.js", "WebGL", "Algorithms", "Game"],
+      "A 3D puzzle game about loading a delivery truck. Turn and flip each box and stack it so everything fits, while following real loading rules: liquids stay upright, nothing goes on fragile boxes, the first stop's boxes must be easy to unload, and the truck must stay balanced. There's a daily level, unlimited random levels, and a helper that shows a full layout step by step. Type \"ขอลอง demo api หน่อย\" in the hint window to get hints from Claude (10 uses/day).",
+    tools: ["Claude API", "JavaScript", "Three.js", "WebGL", "Node.js", "Algorithms", "Game"],
     role: "Game Developer",
     code: "https://github.com/Phoonyawee/phoonyawee.github.io/tree/main/public/projects/truck-loader",
     demo: "/projects/truck-loader/",

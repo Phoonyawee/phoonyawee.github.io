@@ -3,6 +3,8 @@ import * as T from "three-lite";
 import { PRODUCTS, sizeText, weightOf } from "./lib/catalog.js";
 import { LEVELS, levelById, dailyId, randomId, MAX_SEED, PRESETS } from "./lib/levels.js";
 import { sfx, setSound } from "./sound.js";
+import { hintSnapshot, offlineHint, publicSnapshot } from "./lib/hints.js";
+import { createAiMode, modelName, remainingText } from "./lib/ai-mode.js";
 import * as G from "./lib/game.js";
 import { solve } from "./lib/solver.js";
 
@@ -644,7 +646,7 @@ document.addEventListener("click", (e) => {
   if (a === "tip") turn(G.tip);
   if (a === "drop") drop();
   if (a === "cancel") release();
-  if (replay && ["undo", "reset", "rotate", "tip", "drop"].includes(a)) return;
+  if (replay && ["undo", "reset", "rotate", "tip", "drop", "hint"].includes(a)) return;
   if (a === "undo") {
     const h = G.undo(game);
     if (!h) return;
@@ -673,6 +675,8 @@ document.addEventListener("click", (e) => {
     if (n) loadLevel(n);
   }
   if (a === "share") share();
+  if (a === "hint") openHint();
+  if (a === "hint-show") showHintMove();
   if (a === "settings") openSettings();
   if (a === "coach-ok" || a === "coach-skip") endCoach();
   if (a === "tutorial") {
@@ -845,6 +849,87 @@ function ruleTips() {
   showCoach([{ on: "ok", text: fresh.map((r) => RULE_TIPS[r]).join("\n") }]);
 }
 
+// ---------- คำใบ้ (ออฟไลน์ + AI) ----------
+// ระบบวิเคราะห์สภาพรถและคำนวณท่าที่วางได้เอง (lib/hints.js) โหมด AI ส่งเฉพาะข้อมูลเกมให้ AI เรียบเรียงคำใบ้และเลือกท่าจากรายการ
+const cfg = window.AI_DASHBOARD_CONFIG || {};
+const ai = createAiMode({ apiBase: cfg.apiBase, project: "truck", keywordHash: cfg.keywordHash || "", onChange: () => renderHintMode() });
+let hint = null; // { snap, move }
+let hintBusy = false;
+function renderHintMode() {
+  const pill = $("#hintMode");
+  pill.className = `mode-pill ${ai.active ? "on" : ""}`;
+  pill.textContent = ai.active ? `AI · ${modelName(ai.model)}${ai.status ? ` · ${remainingText(ai.status)}` : ""}` : "คำใบ้แบบออฟไลน์ (คำนวณในเบราว์เซอร์)";
+  $("#hintLabel").textContent = ai.active ? "ถาม AI เพิ่มเติม (ไม่บังคับ) หรือกด \"ถาม\" เพื่อขอคำใบ้จาก AI" : "พิมพ์คีย์เวิร์ดสาธิตเพื่อเปิดคำใบ้โหมด AI";
+  $("#hintInput").placeholder = ai.active ? "เช่น ทำไมวางกล่องนี้ไม่ได้" : "คีย์เวิร์ด";
+  $("#hintAsk").textContent = ai.active ? "ถาม AI" : "เปิดโหมด AI";
+}
+function setHint(text, move, busy = false) {
+  const box = $("#hintText");
+  box.textContent = text;
+  box.classList.toggle("busy", busy);
+  hint.move = move;
+  const b = move && boxById(move.id);
+  $("#hintShow").hidden = !move;
+  if (b) $("#hintShow").textContent = `แสดงตำแหน่ง ${b.id} บนรถ`;
+}
+function openHint() {
+  if (replay) return;
+  const snap = hintSnapshot(game);
+  hint = { snap, move: null };
+  const off = offlineHint(snap);
+  setHint(off.text, off.move);
+  $("#hintError").textContent = "";
+  $("#hintInput").value = "";
+  renderHintMode();
+  $("#hintDlg").showModal();
+  if (ai.active && G.score(game).loaded < level.boxes.length) askAiHint("");
+}
+async function askAiHint(question) {
+  if (hintBusy || !hint) return;
+  hintBusy = true;
+  $("#hintAsk").disabled = true;
+  const keep = { text: $("#hintText").textContent, move: hint.move };
+  setHint("AI กำลังคิดคำใบ้…", null, true);
+  const r = await ai.ask("/api/truck/hint", { snapshot: publicSnapshot(hint.snap), question });
+  hintBusy = false;
+  $("#hintAsk").disabled = false;
+  if (!r.ok) {
+    setHint(keep.text, keep.move);
+    $("#hintError").textContent = `${r.error} · แสดงคำใบ้แบบออฟไลน์แทน`;
+    return;
+  }
+  const i = r.data.move_index;
+  setHint(r.data.hint, i >= 0 ? hint.snap._moves[i] ?? null : null);
+}
+$("#hintForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("#hintInput").value.trim();
+  $("#hintError").textContent = "";
+  if (await ai.isKeyword(text)) {
+    $("#hintInput").value = "";
+    if (!ai.active) {
+      const r = await ai.unlock(text);
+      if (!r.ok) { $("#hintError").textContent = r.message; return; }
+      toast(`เปิดโหมด AI แล้ว · ${remainingText(ai.status)}`);
+    }
+    askAiHint("");
+    return;
+  }
+  if (!ai.active) { $("#hintError").textContent = text ? "คีย์เวิร์ดไม่ถูกต้อง (คำใบ้แบบออฟไลน์ด้านบนใช้ได้เสมอ)" : "พิมพ์คีย์เวิร์ดก่อน"; return; }
+  $("#hintInput").value = "";
+  askAiHint(text);
+});
+/** ถือกล่องตามท่าที่แนะนำและเลื่อนเงาไปตำแหน่งนั้น ผู้เล่นกดวางเอง */
+function showHintMove() {
+  const m = hint?.move;
+  if (!m || game.placed.has(m.id)) return;
+  $("#hintDlg").close();
+  hold(m.id, [...m.dims]);
+  Object.assign(held, G.clampPos(game, m.x, m.z, held.dims));
+  updateGhost();
+  setStatus(`คำใบ้: เงากล่อง ${m.id} อยู่ตรงตำแหน่งที่แนะนำแล้ว กด "วาง" ถ้าเห็นด้วย`, "ok");
+}
+
 // ---------- แชร์ผล ----------
 async function share() {
   const s = G.score(game);
@@ -892,6 +977,8 @@ await document.fonts.load('600 20px "Noto Sans Thai"', "ไข่").catch(() => 
 loadLevel(level);
 resize();
 if (linkNote) toast(linkNote);
+renderHintMode();
+ai.checkStatus();
 if (!store.tutorialDone) {
   if (level.id === 1) startTutorial();
   else { store.seenHelp = store.tutorialDone = true; save(); $("#helpDlg").showModal(); }

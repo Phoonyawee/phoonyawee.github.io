@@ -1,4 +1,4 @@
-// Backend ตัวเดียวสำหรับห้าโปรเจกต์ (AI Sales Dashboard + OPD Flow Dashboard + AI Invoice Matching + AI ERP Helpdesk + AI Delivery Route Planner)
+// Backend ตัวเดียวสำหรับหกโปรเจกต์ (AI Sales Dashboard + OPD Flow Dashboard + AI Invoice Matching + AI ERP Helpdesk + AI Delivery Route Planner + Truck Loader)
 // Express = MCP Client + ตัวเรียก Claude API + โควตา + เสิร์ฟหน้า dashboard ตอนรันในเครื่อง
 import express from "express";
 import path from "node:path";
@@ -11,6 +11,7 @@ import { parseOpdPayload, askOpd } from "./opd.js";
 import { parseExtractPayload, parseEmailPayload, parseInvoiceStatePayload, extractInvoice, draftEmail, askInvoice, UserFacingError } from "./invoice.js";
 import { parseTriagePayload, parseReplyPayload, parseKbPayload, parseHelpdeskStatePayload, aiTriage, aiReply, aiKbDraft, askHelpdesk } from "./helpdesk.js";
 import { parseRouteCommandPayload, parseRouteChatPayload, parseRouteAskPayload, aiRouteCommand, aiRouteChat, askRoute as askRouteAi } from "./route.js";
+import { parseTruckHintPayload, aiTruckHint } from "./truck.js";
 import { createQuota, storeFromEnv } from "./quota.js";
 import { normalizeKeyword } from "../../../public/projects/ai-sales-dashboard/lib/ai-mode.js";
 
@@ -19,8 +20,8 @@ const PUBLIC = path.resolve(here, "../../../public/projects");
 const PORT = Number(process.env.PORT) || 3000;
 // เว็บที่อนุญาตให้เรียก API ข้ามโดเมน (หน้า GitHub Pages) คั่นด้วย ,
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "https://phoonyawee.github.io").split(",").map((s) => s.trim());
-const PROJECTS = ["sales", "opd", "invoice", "helpdesk", "route"];
-const BAD_PROJECT = "project ต้องเป็น sales, opd, invoice, helpdesk หรือ route";
+const PROJECTS = ["sales", "opd", "invoice", "helpdesk", "route", "truck"];
+const BAD_PROJECT = "project ต้องเป็น sales, opd, invoice, helpdesk, route หรือ truck";
 
 // 1) MCP ของยอดขาย (process แยกผ่าน stdio) ส่วน OPD สร้างใหม่ทุกคำถาม
 const sales = await createSalesProject();
@@ -159,6 +160,7 @@ app.post("/api/helpdesk/ask", queue, askRoute("helpdesk", (req) => parseHelpdesk
 app.post("/api/route/command", large, aiRoute("route", (req) => parseRouteCommandPayload(req.body), (o) => aiRouteCommand(o), (out) => `command actions=${out.command.actions.length}`));
 app.post("/api/route/ask", large, askRoute("route", (req) => parseRouteAskPayload(req.body), (o) => askRouteAi(o)));
 app.post("/api/route/chat-orders", large, aiRoute("route", (req) => parseRouteChatPayload(req.body), (o) => aiRouteChat(o), (out) => `chat orders=${out.chat.orders.length}`));
+app.post("/api/truck/hint", small, aiRoute("truck", (req) => parseTruckHintPayload(req.body), (o) => aiTruckHint(o), (out) => `hint move=${out.move_index}`));
 app.use("/api", (err, req, res, next) => {
   if (err?.type === "entity.too.large") return res.status(413).json({ error: "ข้อมูลที่ส่งมาใหญ่เกินไป" });
   next(err);
@@ -169,6 +171,7 @@ app.use("/opd", express.static(path.join(PUBLIC, "opd-dashboard")));
 app.use("/invoice", express.static(path.join(PUBLIC, "invoice-matching")));
 app.use("/helpdesk", express.static(path.join(PUBLIC, "erp-helpdesk")));
 app.use("/route", express.static(path.join(PUBLIC, "route-planner")));
+app.use("/truck", express.static(path.join(PUBLIC, "truck-loader")));
 app.use(express.static(path.join(PUBLIC, "ai-sales-dashboard")));
 
-app.listen(PORT, () => console.log(`AI Sales Dashboard: http://localhost:${PORT}  ·  OPD: http://localhost:${PORT}/opd/  ·  Invoice: http://localhost:${PORT}/invoice/  ·  Helpdesk: http://localhost:${PORT}/helpdesk/  ·  Route: http://localhost:${PORT}/route/`));
+app.listen(PORT, () => console.log(`AI Sales Dashboard: http://localhost:${PORT}  ·  OPD: http://localhost:${PORT}/opd/  ·  Invoice: http://localhost:${PORT}/invoice/  ·  Helpdesk: http://localhost:${PORT}/helpdesk/  ·  Route: http://localhost:${PORT}/route/  ·  Truck: http://localhost:${PORT}/truck/`));
