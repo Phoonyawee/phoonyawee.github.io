@@ -49,9 +49,9 @@ export function chooseDrop(world, r) {
   const len = Math.hypot(to.x - from.x, to.z - from.z);
   const ux = (to.x - from.x) / len, uz = (to.z - from.z) / len;
   let spot;
-  if (world.places.length && r() < 0.6) {
+  if (world.places.length && r() < 0.45) {
     const p = world.places[Math.floor(r() * world.places.length)];
-    spot = { x: p.x + (r() - 0.5) * 30, z: p.z + (r() - 0.5) * 30 };
+    spot = { x: p.x + (r() - 0.5) * 40, z: p.z + (r() - 0.5) * 40 };
   } else {
     for (let i = 0; i < 40 && !spot; i++) {
       const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 130;
@@ -79,6 +79,16 @@ export function engageRange(weapon) {
   return Math.min(WEAPONS[weapon].max * 0.8, 85);
 }
 const preferRange = { fist: 1.2, pistol: 14, smg: 12, shotgun: 6, rifle: 25 };
+
+/** ระยะที่เริ่มสู้: ถือปืนใช้ engageRange; มือเปล่าสู้เฉพาะระยะประชิด หรือเมื่อถูกคนนั้นทำร้ายเมื่อไม่นาน
+ *  และถ้ามีปืนให้เก็บใกล้ๆ จะไปเก็บปืนก่อน เว้นแต่ศัตรูอยู่ติดตัว */
+export function fightRange(bot, kit, arm, dry, enemy, now, loot = []) {
+  if (arm !== "fist") return engageRange(arm);
+  const provoked = bot.hitBy === enemy.a && now - (bot.hitAt ?? -99) < 4;
+  const gunNear = loot.some(({ item, dist }) => item.kind === "weapon" && dist < 15 && lootValue(kit, item) > 0);
+  if (gunNear) return provoked ? 2.2 : 1.6;
+  return provoked ? 6 : dry ? 4 : 3;
+}
 
 /** จุดเดินเล่นภายในวง (ใช้วงถัดไปถ้าใกล้หด) */
 function zonePoint(zone, r, heightAt, k = 0.6) {
@@ -127,8 +137,8 @@ export function decide(bot, brain, sense, r = Math.random) {
     brain.wander = null;
   }
 
-  // ต่อสู้
-  if (enemy && enemy.dist < (dry ? 7 : engageRange(arm)) && !(outsideNow && zone.dps >= 4)) {
+  // ต่อสู้ — มือเปล่าจะไม่ไล่ต่อยใคร ยกเว้นถูกต่อยก่อนหรือมาประชิดตัว (ให้รีบหาปืนก่อน)
+  if (enemy && enemy.dist < fightRange(bot, kit, arm, dry, enemy, now, loot) && !(outsideNow && zone.dps >= 4)) {
     out.mode = "fight";
     out.look = enemy.a;
     if (brain.seenId !== enemy.a.id) { brain.seenId = enemy.a.id; brain.reactAt = now + between(r, brain.skill.react); }

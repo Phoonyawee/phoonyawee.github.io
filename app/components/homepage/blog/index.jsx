@@ -1,4 +1,5 @@
 // @flow strict
+import Image from 'next/image';
 import Link from 'next/link';
 import { projectsData } from '@/utils/data/projects-data';
 
@@ -40,7 +41,8 @@ function Blog() {
     {
       "id": 5,
       "name": "SKYDROP — ร่มดิ่งเกาะร้าง",
-      "description": "เกม battle royale 3 มิติแนวการ์ตูน กระโดดร่มลงเกาะ เก็บอาวุธ 2 ช่อง หมอบหลบหลังที่กำบัง หนีวงที่หดลง แข่งกับบอท 19 ตัว (เลือกความยากได้) เล่นบนมือถือได้",
+      "description": "เกม battle royale 3 มิติแนวการ์ตูน กระโดดร่มลงเกาะ เก็บอาวุธ หนีวงที่หดลง แข่งกับบอท 19 ตัวให้เป็นคนสุดท้าย มีเกาะประจำวันให้แข่งกับเพื่อนและแชร์ผลได้ เล่นบนมือถือได้",
+      "image": "/image/skydrop.jpg",
       "tags": [
         "Battle Royale",
         "Three.js",
@@ -103,6 +105,15 @@ function Blog() {
             rel="noopener noreferrer"
             className="group block rounded-xl border border-[#2d2d6b] bg-[#0d1224] p-6 shadow-lg hover:border-violet-500 hover:shadow-violet-500/20 transition-all duration-300 hover:-translate-y-1"
           >
+            {product.image && (
+              <Image
+                src={product.image}
+                alt={`ภาพจากเกม ${product.name}`}
+                width={1200}
+                height={675}
+                className="mb-4 aspect-video w-full rounded-md object-cover"
+              />
+            )}
             <h3 className="text-[#16f2b3] font-semibold text-lg mb-2 group-hover:text-white transition-colors">
               {product.name}
             </h3>

@@ -4,10 +4,10 @@ import { rng } from "./world.js";
 /** อาวุธ (ออกแบบเอง ไม่อิงยี่ห้อจริง) rpm = นัดต่อนาที, spread = องศาความกระจาย, range = ระยะที่ดาเมจเริ่มลด */
 export const WEAPONS = {
   fist: { name: "หมัด", dmg: 12, rpm: 120, auto: false, mag: Infinity, ammo: null, spread: 0, range: 1.8, reload: 0, pellets: 1, max: 1.8 },
-  pistol: { name: "Sparrow P1", short: "ปืนพก", dmg: 19, rpm: 320, auto: false, mag: 12, ammo: "light", spread: 1.6, range: 35, reload: 1.3, pellets: 1, max: 90 },
+  pistol: { name: "Sparrow P1", short: "ปืนพก", dmg: 22, rpm: 320, auto: false, mag: 12, ammo: "light", spread: 1.6, range: 35, reload: 1.3, pellets: 1, max: 90 },
   smg: { name: "Hornet S9", short: "ปืนกลเบา", dmg: 13, rpm: 780, auto: true, mag: 30, ammo: "light", spread: 3.2, range: 28, reload: 1.9, pellets: 1, max: 80 },
   rifle: { name: "Falcon R5", short: "ไรเฟิล", dmg: 23, rpm: 540, auto: true, mag: 30, ammo: "heavy", spread: 1.5, range: 70, reload: 2.3, pellets: 1, max: 160 },
-  shotgun: { name: "Badger 12", short: "ลูกซอง", dmg: 11, rpm: 75, auto: false, mag: 5, ammo: "shell", spread: 7, range: 12, reload: 2.6, pellets: 8, max: 40 },
+  shotgun: { name: "Badger 12", short: "ลูกซอง", dmg: 12, rpm: 75, auto: false, mag: 5, ammo: "shell", spread: 6, range: 12, reload: 2.6, pellets: 8, max: 40 },
 };
 export const AMMO_NAMES = { light: "กระสุนเบา", heavy: "กระสุนหนัก", shell: "กระสุนลูกซอง" };
 export const HEADSHOT = 1.7;

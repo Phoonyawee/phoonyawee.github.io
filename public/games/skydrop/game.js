@@ -113,7 +113,7 @@ function newMatch(seed) {
   G = {
     seed, world, cols, circles, actors, player, loot, ...built, tracerMesh: built.tracers, plane, planeLen, planeDur: planeLen / world.plane.speed,
     t: 0, over: false, endAt: 0, nextLootId: 10000, tracers: [], feed: [], lootTick: 0, zone: zoneAt(circles, 0),
-    deathRank: 0, startedAt: performance.now(), aimK: 0, aimToggle: false, zoneBeep: 0,
+    deathRank: 0, killLog: [], startedAt: performance.now(), aimK: 0, aimToggle: false, zoneBeep: 0,
     mode: { seed, daily: null }, heardShot: false, coachNow: null, coachT: 0,
   };
   for (const item of world.loot) addLoot(item);
@@ -294,6 +294,7 @@ function kill(b, by, how) {
   dropAround(b.x, b.z, dropsOf(b.kit));
   const aliveNow = G.actors.filter((a) => a.alive).length;
   if (by) by.kills++;
+  G.killLog.push({ t: G.t, by: by ? (how === "หมัด" ? (by.kit.weapon === "fist" ? "fist" : "fist-dry") : by.kit.weapon) : "zone" });
   hud.feed(by ? `${by.name} ล้ม ${b.name} (${how})` : `${b.name} ล้มนอกวง`, by === G.player || b === G.player);
   if (b === G.player) {
     G.deathRank = aliveNow + 1;

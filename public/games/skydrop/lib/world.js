@@ -54,13 +54,15 @@ export function slopeAt(heightAt, x, z) {
 export const LOOT_KINDS = ["weapon", "ammo", "bandage", "vest"];
 const WEAPON_POOL = ["pistol", "pistol", "smg", "smg", "rifle", "shotgun"];
 const AMMO_OF = { pistol: "light", smg: "light", rifle: "heavy", shotgun: "shell" };
-export const AMMO_PACK = { light: 30, heavy: 30, shell: 10 };
+export const AMMO_PACK = { light: 40, heavy: 30, shell: 12 };
+/** กระสุนที่ติดมากับปืนบนพื้น (ราว 2 แม็ก) — ถ้าน้อยไปบอทจะหมดกระสุนแล้วต้องต่อยกัน */
+export const GUN_AMMO = { pistol: 24, smg: 60, rifle: 50, shotgun: 10 };
 
 function rollLoot(r) {
   const x = r();
   if (x < 0.36) {
     const weapon = WEAPON_POOL[Math.floor(r() * WEAPON_POOL.length)];
-    return { kind: "weapon", weapon, ammo: AMMO_OF[weapon], amount: AMMO_PACK[AMMO_OF[weapon]] };
+    return { kind: "weapon", weapon, ammo: AMMO_OF[weapon], amount: GUN_AMMO[weapon] };
   }
   if (x < 0.66) {
     const ammo = ["light", "light", "heavy", "shell"][Math.floor(r() * 4)];

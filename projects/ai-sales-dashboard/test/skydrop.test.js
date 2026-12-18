@@ -300,3 +300,20 @@ test("skydrop เฟส 3: เกาะประจำวัน ลิงก์�
   assert.equal(q.level, 2, "ไม่เกินระดับเริ่ม");
   assert.equal(M.QUALITY.length, 3);
 });
+
+test("skydrop เฟส 4: สมดุล — มือเปล่าไม่ไล่ต่อย ปืนบนพื้นมีกระสุนพอ", async () => {
+  const { fightRange } = await import("../../../public/games/skydrop/lib/bots.js");
+  const { makeWorld, GUN_AMMO } = await import("../../../public/games/skydrop/lib/world.js");
+  const { newKit, WEAPONS } = await import("../../../public/games/skydrop/lib/rules.js");
+  const kit = newKit(), foe = { id: 9 }, me = { hitBy: null, hitAt: -9 };
+  const enemy = { a: foe, dist: 5 };
+  const gun = [{ item: { kind: "weapon", weapon: "smg", ammo: "light", amount: 60 }, dist: 8 }];
+  assert.ok(fightRange(me, kit, "fist", false, enemy, 10, []) <= 3, "มือเปล่าสู้แค่ระยะประชิด");
+  assert.ok(fightRange(me, kit, "fist", false, enemy, 10, gun) < 2, "มีปืนใกล้ๆ ไปเก็บก่อน");
+  assert.ok(fightRange({ hitBy: foe, hitAt: 9 }, kit, "fist", false, enemy, 10, []) >= 6, "ถูกต่อยก่อน สู้กลับ");
+  assert.ok(fightRange({ hitBy: foe, hitAt: 1 }, kit, "fist", false, enemy, 10, []) <= 3, "นานแล้ว ไม่นับ");
+  assert.ok(fightRange(me, { ...kit, weapon: "rifle", mag: 30 }, "rifle", false, enemy, 10, []) > 50);
+  for (const [w, n] of Object.entries(GUN_AMMO)) assert.ok(n >= WEAPONS[w].mag * 1.6, `${w} มีกระสุนเกิน 1 แม็ก`);
+  const guns = makeWorld(42).loot.filter((l) => l.kind === "weapon");
+  assert.ok(guns.length > 20 && guns.every((g) => g.amount === GUN_AMMO[g.weapon]));
+});
