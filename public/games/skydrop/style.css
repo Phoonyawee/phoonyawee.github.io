@@ -114,7 +114,7 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 
 /* ---------- หน้าจอเริ่ม/จบ ---------- */
 .screen { position: fixed; inset: 0; z-index: 5; display: flex; touch-action: pan-y; align-items: center; justify-content: center; padding: 16px; background: linear-gradient(180deg, rgba(12,24,40,.25), rgba(12,24,40,.7)); overflow-y: auto; }
-#pause { cursor: pointer; background: rgba(12,24,40,.5); }
+#pause { background: rgba(12,24,40,.6); }
 .card { background: rgba(15,28,44,.88); border: 1px solid rgba(255,255,255,.15); border-radius: 18px; padding: 22px 26px; max-width: 520px; width: 100%; text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,.4); margin: auto; }
 .card.small { max-width: 320px; }
 .card h1 { font-size: 52px; letter-spacing: 6px; margin: 4px 0 0; color: #ffd23f; text-shadow: 0 3px 0 #b8541f; line-height: 1.1; }
@@ -163,13 +163,13 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 @media (max-height: 460px) {
   .card { padding: 10px 18px; }
   .card h1 { font-size: 32px; letter-spacing: 4px; }
-  .card .badge, .card .note, .card .sub, #title .card > p.ctrl, #title .card > p:nth-of-type(3) { display: none; }
+  .card .badge { display: none; }
   .starts small { font-size: 10px; }
   .opts { margin: 2px 0 6px; }
   .card p { font-size: 13px; }
   .primary { padding: 8px 28px; font-size: 18px; }
   .card p { margin: 6px 0; }
-  .card .sub { margin-bottom: 4px; }
+  .card .sub { margin: 0; font-size: 16px; }
   #minimap { width: 110px; height: 110px; }
   .pill { font-size: 12px; padding: 2px 10px; }
   .pill b { font-size: 14px; }
@@ -180,3 +180,45 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
   .playing #rotate { display: flex; position: fixed; inset: 0; z-index: 9; background: #1b2b3a; align-items: center; justify-content: center; text-align: center; font-size: 48px; }
   #rotate p { font-size: 18px; }
 }
+
+/* ---------- เมนูหลัก / เมนูระหว่างเล่น ---------- */
+.logo h1 { margin-top: 6px; }
+.menu { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 6px; }
+.menu .primary { grid-column: 1 / -1; margin: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.25; padding: 10px 20px; }
+.menu .primary small { font-size: 12px; font-weight: 500; opacity: .75; }
+.menu .primary small:empty { display: none; }
+.item { font: 600 15px "Noto Sans Thai", sans-serif; background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 10px; padding: 9px 8px; cursor: pointer; }
+.item:hover { background: rgba(255,255,255,.18); }
+.item:active { transform: translateY(1px); }
+.item.danger { color: #ffb3a8; border-color: rgba(255,120,100,.45); }
+.item.danger.sure { background: #e0523f; color: #fff; }
+#pause .menu { grid-template-columns: 1fr 1fr; }
+#pause .menu .danger { grid-column: 1 / -1; }
+.back-btn { margin-top: 10px; padding: 7px 18px; }
+.mini { font-size: 12px; opacity: .75; margin: 6px 0 0; }
+.mini:empty { display: none; }
+.how { text-align: left; margin: 6px auto 8px; padding-left: 22px; max-width: 420px; font-size: 14px; line-height: 1.55; }
+.how li { margin: 3px 0; }
+.stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+.stat-grid div { background: rgba(255,255,255,.07); border-radius: 10px; padding: 8px 4px; }
+.stat-grid b { display: block; font-size: 22px; color: #ffd23f; }
+.stat-grid span { font-size: 12px; opacity: .8; }
+#settingsBox .opts, #pauseSettings .opts { margin: 8px 0; }
+#pauseSettings .title-only { display: none; }
+.btn.menu { width: 74px; height: 34px; border-radius: 10px; top: max(10px, env(safe-area-inset-top)); right: calc(var(--sr) + 164px); font-size: 13px; }
+@media (max-height: 460px) { .btn.menu { right: calc(var(--sr) + 124px); } }
+
+@media (max-height: 460px) and (min-width: 600px) {
+  .menu-card { max-width: 720px; display: grid; grid-template-columns: 0.8fr 1.2fr; gap: 6px 20px; align-items: center; }
+  .menu-card .logo h1 { font-size: 40px; }
+  .menu { margin: 4px 0; gap: 6px; }
+  .menu .primary { padding: 7px 16px; font-size: 18px; }
+  .item { padding: 7px 6px; font-size: 14px; }
+  .menu-card .view h2 { font-size: 20px; margin: 0 0 4px; }
+  .how { font-size: 13px; margin: 2px auto 4px; }
+  .menu-card .ctrl { font-size: 11px; margin: 4px 0; }
+  .menu-card .note { display: none; }
+  .back-btn { margin-top: 4px; }
+  .stat-grid b { font-size: 18px; }
+}
+#homeBtn { margin-top: 10px; }

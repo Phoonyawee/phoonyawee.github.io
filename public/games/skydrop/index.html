@@ -66,39 +66,69 @@
     <button class="btn aim" data-act="aim">เล็ง</button>
     <button class="btn crouch" data-act="crouch">หมอบ</button>
     <button class="btn swap" data-act="swap" hidden>สลับปืน</button>
+    <button class="btn menu" data-act="menu" aria-label="เมนู">☰ เมนู</button>
   </div>
 
   <section id="title" class="screen">
-    <div class="card">
-      <p class="badge">เกมต้นฉบับ · เล่นออฟไลน์กับบอท</p>
-      <h1>SKYDROP</h1>
-      <p class="sub">ร่มดิ่งเกาะร้าง</p>
-      <p>กระโดดร่มลงเกาะ เก็บอาวุธและของ หลบวงสีฟ้าที่หดลงเรื่อยๆ แล้วเป็นคนสุดท้ายที่ยืนอยู่จาก 20 คน</p>
-      <div class="opts">
-        <span>ความเก่งของบอท</span>
-        <button data-diff="easy">ง่าย</button><button data-diff="normal">ปกติ</button><button data-diff="hard">ยาก</button>
-        <button id="soundBtn" class="snd">🔊 เสียงเปิด</button>
+    <div class="card menu-card">
+      <header class="logo">
+        <p class="badge">เกมต้นฉบับ · เล่นออฟไลน์กับบอท</p>
+        <h1>SKYDROP</h1>
+        <p class="sub">ร่มดิ่งเกาะร้าง</p>
+      </header>
+
+      <div class="view" data-view="main">
+        <p class="link-note" id="linkNote"></p>
+        <nav class="menu" aria-label="เมนูหลัก">
+          <button id="startBtn" class="primary"><span id="startLabel">เริ่มเล่น</span><small id="startNote">เกาะสุ่ม ใหม่ทุกรอบ</small></button>
+          <button id="dailyBtn" class="primary alt"><span id="dailyLabel">เกาะประจำวัน</span><small id="dailyNote"></small></button>
+          <button class="item" data-go="how">📖 วิธีเล่น</button>
+          <button class="item" data-go="settings">⚙ ตั้งค่า</button>
+          <button class="item" data-go="stats">🏆 สถิติ</button>
+        </nav>
+        <p class="mini" id="menuInfo"></p>
+        <a class="back" href="/#products">← กลับหน้าพอร์ต</a>
       </div>
-      <p class="link-note" id="linkNote"></p>
-      <div class="starts">
-        <div><button id="startBtn" class="primary">เกาะสุ่ม</button><small>เกาะใหม่ทุกครั้ง</small></div>
-        <div><button id="dailyBtn" class="primary alt">เกาะประจำวัน</button><small id="dailyNote"></small></div>
+
+      <div class="view" data-view="how" hidden>
+        <h2>วิธีเล่น</h2>
+        <ol class="how">
+          <li>อยู่บนเครื่องบิน แล้วกระโดดตอนผ่านจุดที่อยากลง</li>
+          <li>ลงพื้นแล้วรีบเก็บปืน กระสุน ผ้าพันแผล และเสื้อเกราะ</li>
+          <li>อยู่ในวงเสมอ วงสีฟ้าจะหดลงเรื่อยๆ ถ้าอยู่นอกวงจะเสียเลือด</li>
+          <li>เป็นคนสุดท้ายที่ยืนอยู่จาก 20 คน = ชนะ</li>
+        </ol>
+        <p class="ctrl" id="ctrlText"></p>
+        <p class="note">ภาพการ์ตูน ไม่มีเลือด · คู่แข่งทั้งหมดเป็นบอท (ชื่อสมมติ) · แนะนำให้ถือมือถือแนวนอน</p>
+        <button class="item back-btn" data-go="main">← กลับเมนู</button>
       </div>
-      <p class="stats-line" id="statsLine"></p>
-      <details class="more">
-        <summary>⚙ ตั้งค่าเพิ่มเติม</summary>
-        <div class="opts">
-          <span>คุณภาพภาพ</span>
-          <button data-q="auto">อัตโนมัติ</button><button data-q="0">ต่ำ</button><button data-q="1">กลาง</button><button data-q="2">สูง</button>
+
+      <div class="view" data-view="settings" hidden>
+        <h2>ตั้งค่า</h2>
+        <div id="settingsBox">
+          <div class="opts title-only">
+            <span>ความเก่งของบอท</span>
+            <button data-diff="easy">ง่าย</button><button data-diff="normal">ปกติ</button><button data-diff="hard">ยาก</button>
+          </div>
+          <div class="opts">
+            <span>คุณภาพภาพ</span>
+            <button data-q="auto">อัตโนมัติ</button><button data-q="0">ต่ำ</button><button data-q="1">กลาง</button><button data-q="2">สูง</button>
+          </div>
+          <div class="opts">
+            <button id="soundBtn">🔊 เสียงเปิด</button>
+            <button id="vibBtn" hidden>📳 สั่นเปิด</button>
+            <button id="coachReset">ดูเคล็ดลับสอนเล่นอีกครั้ง</button>
+          </div>
         </div>
-        <div class="opts">
-          <button id="vibBtn" hidden>📳 สั่นเปิด</button>
-          <button id="coachReset">ดูเคล็ดลับสอนเล่นอีกครั้ง</button>
-        </div>
-      </details>
-      <p class="ctrl" id="ctrlText"></p>
-      <p class="note">ภาพการ์ตูน ไม่มีเลือด · คู่แข่งทั้งหมดเป็นบอท (ชื่อสมมติ) · แนะนำให้ถือมือถือแนวนอน</p>
-      <a class="back" href="/#products">← กลับหน้าพอร์ต</a>
+        <button class="item back-btn" data-go="main">← กลับเมนู</button>
+      </div>
+
+      <div class="view" data-view="stats" hidden>
+        <h2>สถิติของคุณ</h2>
+        <div class="stat-grid" id="statGrid"></div>
+        <p class="mini" id="statsLine"></p>
+        <button class="item back-btn" data-go="main">← กลับเมนู</button>
+      </div>
     </div>
   </section>
 
@@ -117,13 +147,33 @@
         <button id="sameBtn" class="primary alt">เกาะเดิมอีกรอบ</button>
         <button id="shareBtn" class="primary share">แชร์ผล</button>
       </div>
+      <button id="homeBtn" class="item">☰ เมนูหลัก</button>
       <p class="share-msg" id="shareMsg" aria-live="polite"></p>
       <a class="back" href="/#products">← กลับหน้าพอร์ต</a>
     </div>
   </section>
 
   <section id="pause" class="screen" hidden>
-    <div class="card small"><h2>หยุดชั่วคราว</h2><p>คลิกที่จอเพื่อเล่นต่อ</p></div>
+    <div class="card small">
+      <h2>หยุดชั่วคราว</h2>
+      <div class="view" data-pview="main">
+        <nav class="menu" aria-label="เมนูระหว่างเล่น">
+          <button id="resumeBtn" class="primary">เล่นต่อ</button>
+          <button class="item" data-pgo="settings">⚙ ตั้งค่า</button>
+          <button class="item" data-pgo="how">📖 วิธีเล่น</button>
+          <button class="item danger" id="quitBtn">ออกไปเมนูหลัก</button>
+        </nav>
+        <p class="mini" id="pauseInfo"></p>
+      </div>
+      <div class="view" data-pview="settings" hidden>
+        <div id="pauseSettings"></div>
+        <button class="item back-btn" data-pgo="main">← กลับ</button>
+      </div>
+      <div class="view" data-pview="how" hidden>
+        <p class="ctrl" id="pauseCtrl"></p>
+        <button class="item back-btn" data-pgo="main">← กลับ</button>
+      </div>
+    </div>
   </section>
 
   <div id="rotate"><div>📱↻<p>หมุนมือถือเป็นแนวนอนเพื่อเล่น<br><small>เกมหยุดรอให้อยู่</small></p><button id="fsBtn" class="primary">เต็มจอ + แนวนอน</button></div></div>

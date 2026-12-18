@@ -692,15 +692,18 @@ function render(dt, now) {
   renderer.render(G.scene, camera);
 }
 
-let last = performance.now(), prevNow = performance.now(), running = false, paused = false;
+let last = performance.now(), prevNow = performance.now(), running = false, paused = false, menuOpen = false;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (!G) return;
   const portrait = mobile && innerHeight > innerWidth;
-  paused = running && !G.over && ((!input.touch && input.everLocked && !input.locked) || portrait);
-  $("#pause").hidden = !(paused && !portrait);
+  if (running && input.take("menu")) openMenu();
+  const wantMenu = menuOpen || (!input.touch && input.everLocked && !input.locked);
+  paused = running && !G.over && (wantMenu || portrait);
+  const showPause = paused && !portrait;
+  if (showPause !== !$("#pause").hidden) { $("#pause").hidden = !showPause; if (showPause) { input.reset(); showPauseView("main"); } }
   if (running && !paused) { step(dt); coach(dt); }
   if (running && !paused && settings.quality === "auto") autoQ.push((now - prevNow) / 1000);
   prevNow = now;
@@ -750,6 +753,7 @@ function start(mode) {
   const seed = mode?.seed ?? (fixed > 0 ? Math.floor(fixed) : 1 + Math.floor(Math.random() * 99999));
   newMatch(seed);
   G.mode = { seed, daily: mode?.daily ?? null };
+  menuOpen = false; $("#pause").hidden = true;
   autoQ = createAutoQuality(autoStart);
   cam.yaw = G.player.yaw; cam.pitch = -0.25;
   $("#title").hidden = true; $("#end").hidden = true; $("#hud").hidden = false;
@@ -996,6 +1000,7 @@ const hud = (() => {
 const linked = parseIsland(location.search);
 const today = () => bangkokDate();
 $("#startBtn").addEventListener("click", () => start(linked ? { seed: linked } : null));
+$("#homeBtn").addEventListener("click", () => goTitle());
 $("#dailyBtn").addEventListener("click", () => start({ seed: dailySeed(today()), daily: today() }));
 $("#againBtn").addEventListener("click", () => start(null));
 $("#sameBtn").addEventListener("click", () => start({ ...G.mode }));
@@ -1008,11 +1013,49 @@ $("#shareBtn").addEventListener("click", async () => {
   } catch { $("#shareMsg").textContent = text; }
 });
 if (linked) {
-  $("#startBtn").textContent = `เล่นเกาะ #${linked}`;
+  $("#startLabel").textContent = `เล่นเกาะ #${linked}`;
+  $("#startNote").textContent = "เกาะจากลิงก์ที่เพื่อนแชร์";
   $("#linkNote").textContent = `เกาะ #${linked} จากลิงก์ที่เพื่อนแชร์ — ภูมิประเทศเหมือนกันทุกเครื่อง`;
 }
-$("#pause").addEventListener("click", () => canvas.requestPointerLock?.());
-$("#ctrlText").textContent = mobile
+// ---------- เมนูหลัก (หน้าแรก) และเมนูระหว่างเล่น ----------
+function showTitleView(name) {
+  for (const v of document.querySelectorAll("#title [data-view]")) v.hidden = v.dataset.view !== name;
+  if (name === "settings") $("#title [data-view=settings] h2").after($("#settingsBox"));
+  renderSettings();
+}
+function showPauseView(name) {
+  for (const v of document.querySelectorAll("#pause [data-pview]")) v.hidden = v.dataset.pview !== name;
+  if (name === "settings") $("#pauseSettings").append($("#settingsBox"));
+  quitArmed = false; $("#quitBtn").classList.remove("sure"); $("#quitBtn").textContent = "ออกไปเมนูหลัก";
+  $("#pauseInfo").textContent = G ? `${$("#islandNo").textContent} · เหลือ ${G.actors.filter((a) => a.alive).length} คน · บอทระดับ${DIFFICULTY[settings.diff].name}` : "";
+  renderSettings();
+}
+let quitArmed = false;
+function openMenu() { if (!running || G.over) return; menuOpen = true; input.reset(); }
+function resume() {
+  menuOpen = false; $("#pause").hidden = true;
+  if (!input.touch) canvas.requestPointerLock?.();
+}
+/** กลับเมนูหลัก (ไม่บันทึกผลรอบที่ออกกลางคัน) */
+function goTitle() {
+  running = false; menuOpen = false; input.enabled = false; input.reset();
+  document.exitPointerLock?.();
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  $("#pause").hidden = true; $("#end").hidden = true; $("#hud").hidden = true; $("#title").hidden = false;
+  $("#coach").classList.remove("on");
+  document.body.classList.remove("playing", "scoped", "air");
+  G.zoneWall.visible = false;
+  showTitleView("main");
+}
+for (const b of document.querySelectorAll("[data-go]")) b.addEventListener("click", () => showTitleView(b.dataset.go));
+for (const b of document.querySelectorAll("[data-pgo]")) b.addEventListener("click", () => showPauseView(b.dataset.pgo));
+$("#resumeBtn").addEventListener("click", resume);
+$("#pause").addEventListener("click", (e) => { if (e.target === $("#pause")) resume(); });
+$("#quitBtn").addEventListener("click", () => {
+  if (!quitArmed) { quitArmed = true; $("#quitBtn").classList.add("sure"); $("#quitBtn").textContent = "แตะอีกครั้งเพื่อออก (ไม่บันทึกผล)"; return; }
+  goTitle();
+});
+$("#ctrlText").textContent = $("#pauseCtrl").textContent = mobile
   ? "จอยซ้าย = เดิน (ดันสุด = วิ่งเร็ว) · ลากจอขวา = หมุนกล้อง · ปุ่มยิงลากเล็งได้ · ปุ่มเล็ง = ซูม · หมอบหลังลัง/กำแพงเพื่อหลบกระสุน"
   : "WASD = เดิน · Shift = วิ่งเร็ว · C = หมอบ · เมาส์ = เล็ง · คลิก = ยิง · คลิกขวาค้าง = ซูม · Q/1/2 = สลับปืน · Space = กระโดด/กางร่ม · E = เก็บ · R = รีโหลด · H = พันแผล";
 
@@ -1024,11 +1067,12 @@ function renderSettings() {
   $("#vibBtn").hidden = !canVibrate;
   $("#vibBtn").textContent = settings.vibrate ? "📳 สั่นเปิด" : "📴 สั่นปิด";
   const st = settings.stats;
-  $("#statsLine").textContent = st.games
-    ? `สถิติของคุณ: เล่น ${st.games} รอบ · ชนะ ${st.wins} · ล้มรวม ${st.kills} คน · อันดับดีสุด #${st.bestRank} · ล้มมากสุด ${st.bestKills} ต่อรอบ`
-    : "ยังไม่มีสถิติ — เล่นรอบแรกเลย!";
+  $("#statsLine").textContent = st.games ? "สถิติเก็บไว้ในเครื่องนี้เท่านั้น" : "ยังไม่มีสถิติ — เล่นรอบแรกเลย!";
   const d = today(), best = st.daily[d];
-  $("#dailyBtn").textContent = `เกาะประจำวัน #${dailySeed(d)}`;
+  $("#dailyLabel").textContent = `เกาะประจำวัน #${dailySeed(d)}`;
+  $("#menuInfo").textContent = `บอทระดับ${DIFFICULTY[settings.diff].name} · ${settings.sound ? "เสียงเปิด" : "เสียงปิด"} · ปรับได้ที่ "ตั้งค่า"`;
+  const cells = [[st.games, "รอบที่เล่น"], [st.wins, "ชนะ"], [st.kills, "ล้มรวม"], [st.bestRank ? `#${st.bestRank}` : "-", "อันดับดีสุด"], [st.bestKills, "ล้มมากสุด/รอบ"], [fmtTime(st.time), "เวลาเล่นรวม"]];
+  $("#statGrid").replaceChildren(...cells.map(([v, k]) => { const el = document.createElement("div"); el.innerHTML = "<b></b><span></span>"; el.firstChild.textContent = v; el.lastChild.textContent = k; return el; }));
   $("#dailyNote").textContent = best ? `วันนี้ทำได้ดีสุด #${best.rank} · ล้ม ${best.kills}` : `${d} · ทุกคนได้เกาะเดียวกัน`;
 }
 for (const b of document.querySelectorAll("[data-q]")) {
