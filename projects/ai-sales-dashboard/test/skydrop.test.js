@@ -249,3 +249,54 @@ test("skydrop เฟส 2: ระดับความยาก และบอ�
   const plan = decide(hurt, newBrain(r), sense({}), r);
   assert.equal(plan.heal && plan.crouch, true, "พันแผลแบบหมอบ");
 });
+
+test("skydrop เฟส 3: เกาะประจำวัน ลิงก์เกาะ สถิติ ข้อความแชร์ ปรับคุณภาพ", async () => {
+  const M = await import("../../../public/games/skydrop/lib/meta.js");
+  // วันที่ตามเวลาไทย: 18:00 UTC = ตี 1 ของวันถัดไปที่ไทย
+  assert.equal(M.bangkokDate(new Date("2026-12-18T16:00:00Z")), "2026-12-18");
+  assert.equal(M.bangkokDate(new Date("2026-12-18T18:00:00Z")), "2026-12-19");
+  const a = M.dailySeed("2026-12-18");
+  assert.equal(a, M.dailySeed("2026-12-18"));
+  assert.notEqual(a, M.dailySeed("2026-12-19"));
+  assert.ok(a >= 1 && a <= M.MAX_SEED);
+  assert.equal(M.parseIsland("?island=1234"), 1234);
+  for (const bad of ["", "?island=0", "?island=100000", "?island=12a", "?island=-5", "?x=1"]) assert.equal(M.parseIsland(bad), null, bad);
+
+  let st = M.emptyStats();
+  let r = M.recordMatch(st, { rank: 8, kills: 1, time: 100, win: false, daily: null });
+  assert.deepEqual(r.news, [], "รอบแรกไม่นับเป็นสถิติใหม่");
+  assert.equal(r.stats.bestRank, 8);
+  r = M.recordMatch(r.stats, { rank: 1, kills: 5, time: 300, win: true, daily: "2026-12-18" });
+  assert.deepEqual(r.news.sort(), ["kills", "rank"]);
+  assert.equal(r.stats.games, 2);
+  assert.equal(r.stats.wins, 1);
+  assert.equal(r.stats.kills, 6);
+  assert.equal(r.stats.time, 400);
+  assert.deepEqual(r.stats.daily["2026-12-18"], { rank: 1, kills: 5 });
+  const r2 = M.recordMatch(r.stats, { rank: 4, kills: 9, time: 50, win: false, daily: "2026-12-18" });
+  assert.deepEqual(r2.stats.daily["2026-12-18"], { rank: 1, kills: 5 }, "อันดับแย่กว่า ไม่ทับของเดิม");
+  assert.equal(st.games, 0, "ไม่แก้ค่าเดิม");
+  // เก็บสถิติรายวันแค่ 30 วัน
+  let s30 = M.emptyStats();
+  for (let d = 1; d <= 35; d++) s30 = M.recordMatch(s30, { rank: 5, kills: 0, time: 1, win: false, daily: `2026-01-${String(d).padStart(2, "0")}` }).stats;
+  assert.equal(Object.keys(s30.daily).length, 30);
+  assert.ok(!("2026-01-01" in s30.daily));
+
+  const text = M.shareText({ rank: 3, of: 20, kills: 4, time: 252, win: false, seed: 77, daily: "2026-12-18", diff: "ปกติ" }, "https://x.example/games/skydrop/?island=77");
+  assert.match(text, /อันดับ #3 จาก 20/);
+  assert.match(text, /ประจำวัน 2026-12-18 \(#77\)/);
+  assert.match(text, /รอด 4:12/);
+  assert.match(text, /\?island=77/);
+
+  // ปรับคุณภาพ: ลดเมื่อ fps ต่ำ เพิ่มกลับเมื่อลื่นต่อเนื่อง ไม่เกินระดับเริ่ม
+  const q = M.createAutoQuality(2);
+  for (let i = 0; i < 50; i++) q.push(1 / 20);
+  assert.equal(q.level, 1);
+  for (let i = 0; i < 100; i++) q.push(1 / 20);
+  assert.equal(q.level, 0);
+  for (let i = 0; i < 60 * 20; i++) q.push(1 / 60);
+  assert.equal(q.level, 2);
+  for (let i = 0; i < 60 * 20; i++) q.push(1 / 60);
+  assert.equal(q.level, 2, "ไม่เกินระดับเริ่ม");
+  assert.equal(M.QUALITY.length, 3);
+});

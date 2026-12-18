@@ -8,6 +8,7 @@ import {
 } from "./lib/rules.js";
 import { newBrain, chooseDrop, decide, checkStuck, aimError, engageRange, skillFor, DIFFICULTY } from "./lib/bots.js";
 import { initSound, setSound, gunshot, sfx, planeHum } from "./src/sound.js";
+import { bangkokDate, dailySeed, parseIsland, recordMatch, emptyStats, shareText, QUALITY, createAutoQuality } from "./lib/meta.js";
 import { buildScene, makeActorMesh, poseActor, makePlane, makeLootMesh, disposeScene, SHIRTS } from "./src/scene.js";
 import { createInput } from "./src/input.js";
 
@@ -21,7 +22,6 @@ const EDGE = 200; // ห้ามบินออกนอกระยะนี�
 const mobile = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
 const canvas = $("#view");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.25 : 1.5));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 900);
 const input = createInput(canvas, $("#touch"));
@@ -29,9 +29,30 @@ if (mobile) document.body.classList.add("touch");
 
 // ตั้งค่าที่จำไว้ในเครื่อง: ระดับความยาก เสียง
 const store = (() => { try { return JSON.parse(localStorage.getItem("skydrop") || "{}"); } catch { return {}; } })();
-const settings = { diff: DIFFICULTY[store.diff] ? store.diff : "normal", sound: store.sound !== false };
+const settings = {
+  diff: DIFFICULTY[store.diff] ? store.diff : "normal", sound: store.sound !== false,
+  quality: ["auto", "0", "1", "2"].includes(store.quality) ? store.quality : "auto",
+  vibrate: store.vibrate !== false, coach: Array.isArray(store.coach) ? store.coach : [],
+  stats: { ...emptyStats(), ...(store.stats ?? {}) },
+};
 const saveSettings = () => { try { localStorage.setItem("skydrop", JSON.stringify(settings)); } catch { /* ไม่มีที่เก็บ */ } };
 setSound(settings.sound);
+const canVibrate = mobile && typeof navigator.vibrate === "function";
+const vib = (pattern) => { if (canVibrate && settings.vibrate) try { navigator.vibrate(pattern); } catch { /* บางเครื่องไม่รองรับ */ } };
+
+// คุณภาพภาพ: อัตโนมัติ (ลดเมื่อเฟรมเรตต่ำกว่า 30) หรือเลือกเอง
+const autoStart = mobile ? 1 : 2;
+let autoQ = createAutoQuality(autoStart), qLevel = -1;
+function applyQuality(level) {
+  if (level === qLevel) return;
+  qLevel = level;
+  const q = QUALITY[level];
+  renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio));
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.far = q.far; camera.updateProjectionMatrix();
+  if (G?.scene.fog) G.scene.fog.far = q.fog;
+}
+const wantQuality = () => (settings.quality === "auto" ? autoQ.level : Number(settings.quality));
 
 let baseFov = 70;
 function resize() {
@@ -93,10 +114,12 @@ function newMatch(seed) {
     seed, world, cols, circles, actors, player, loot, ...built, tracerMesh: built.tracers, plane, planeLen, planeDur: planeLen / world.plane.speed,
     t: 0, over: false, endAt: 0, nextLootId: 10000, tracers: [], feed: [], lootTick: 0, zone: zoneAt(circles, 0),
     deathRank: 0, startedAt: performance.now(), aimK: 0, aimToggle: false, zoneBeep: 0,
+    mode: { seed, daily: null }, heardShot: false, coachNow: null, coachT: 0,
   };
   for (const item of world.loot) addLoot(item);
   input.reset();
   hud.reset();
+  if (G.scene.fog) G.scene.fog.far = QUALITY[Math.max(0, qLevel)].fog;
   window.__sky = G; // ใช้ตรวจในการทดสอบอัตโนมัติ
 }
 
@@ -258,7 +281,7 @@ function hurt(b, dmg, by, how) {
   b.hp = r.hp; b.kit.armor = r.armor;
   b.hitBy = by; b.hitAt = G.t;
   if (b.healing) { b.healing = false; }
-  if (b === G.player) { hud.hurt(by); sfx("hurt"); }
+  if (b === G.player) { hud.hurt(by); sfx("hurt"); vib(35); }
   if (r.dead) { kill(b, by, how); return true; }
   return false;
 }
@@ -303,12 +326,14 @@ function tryFire(a, origin, dir, muzzle) {
   a.sprint = false;
   shoot(a, origin, dir, muzzle);
   shotSound(a);
+  if (a === G.player && (a.kit.weapon === "shotgun" || a.kit.weapon === "rifle")) vib(12);
   if (a.kit.mag === 0) startReload(a);
 }
 
 /** เสียงปืน + ลูกศรบอกทิศเสียงปืนที่อยู่ใกล้ผู้เล่น */
 function shotSound(a) {
   if (a === G.player) { gunshot(a.kit.weapon, 1, 0); return; }
+  if (Math.hypot(a.x - G.player.x, a.z - G.player.z) < 70) G.heardShot = true;
   if (G.t - a.sndT < 0.07) return; // บอทยิงรัวไม่ต้องเล่นทุกนัด
   a.sndT = G.t;
   const h = hearing(a.x, a.z);
@@ -409,7 +434,7 @@ function updatePlayer(dt) {
     const was = p.phase;
     airMove(p, hx, hz, dt);
     if (was === "fall" && p.phase === "chute") sfx("chute");
-    if (p.phase === "ground") sfx("land");
+    if (p.phase === "ground") { sfx("land"); vib(30); }
     p.yaw = cam.yaw;
     return;
   }
@@ -647,7 +672,7 @@ function render(dt, now) {
   const showAll = G.lootTick <= 0;
   if (showAll) G.lootTick = 0.4;
   for (const it of G.loot.values()) {
-    if (showAll) it.mesh.visible = Math.hypot(it.x - camera.position.x, it.z - camera.position.z) < 110;
+    if (showAll) it.mesh.visible = Math.hypot(it.x - camera.position.x, it.z - camera.position.z) < QUALITY[qLevel].loot;
     if (it.mesh.visible) it.mesh.userData.box.rotation.y += dt * 1.5;
   }
   // เส้นกระสุน
@@ -666,15 +691,19 @@ function render(dt, now) {
   renderer.render(G.scene, camera);
 }
 
-let last = performance.now(), running = false, paused = false;
+let last = performance.now(), prevNow = performance.now(), running = false, paused = false;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (!G) return;
-  paused = running && !G.over && !input.touch && input.everLocked && !input.locked;
-  $("#pause").hidden = !paused;
-  if (running && !paused) step(dt);
+  const portrait = mobile && innerHeight > innerWidth;
+  paused = running && !G.over && ((!input.touch && input.everLocked && !input.locked) || portrait);
+  $("#pause").hidden = !(paused && !portrait);
+  if (running && !paused) { step(dt); coach(dt); }
+  if (running && !paused && settings.quality === "auto") autoQ.push((now - prevNow) / 1000);
+  prevNow = now;
+  applyQuality(wantQuality());
   planeHum(running && !G.over && G.player.phase === "plane");
   updateCamera(dt);
   render(dt, now);
@@ -691,6 +720,14 @@ function endMatch(win) {
     document.exitPointerLock?.();
     const p = G.player;
     sfx(win ? "win" : "lose");
+    if (win) vib([80, 50, 80, 50, 150]);
+    const result = { rank: G.deathRank, kills: p.kills, time: G.t, win, daily: G.mode.daily };
+    const rec = recordMatch(settings.stats, result);
+    settings.stats = rec.stats; saveSettings();
+    G.result = { ...result, of: N_BOTS + 1, seed: G.seed, diff: DIFFICULTY[settings.diff].name };
+    const NEWS = { rank: "อันดับดีที่สุดใหม่!", kills: "ล้มคู่แข่งมากที่สุดใหม่!", daily: "ทำได้ดีขึ้นในเกาะประจำวัน!" };
+    $("#endNews").textContent = rec.news.map((n) => NEWS[n]).join(" · ");
+    $("#endWhere").textContent = G.mode.daily ? `เกาะประจำวัน ${G.mode.daily} (#${G.seed})` : `เกาะ #${G.seed}`;
     $("#endTitle").textContent = win ? "ผู้รอดชีวิตคนสุดท้าย!" : "จบเกมแล้ว";
     $("#endRank").textContent = `#${G.deathRank}`;
     $("#endOf").textContent = `จาก ${N_BOTS + 1} คน`;
@@ -699,18 +736,24 @@ function endMatch(win) {
     $("#end").classList.toggle("win", win);
     $("#end").hidden = false;
     $("#hud").hidden = true;
+    $("#coach").classList.remove("on");
+    $("#shareMsg").textContent = "";
     document.body.classList.remove("playing");
+    renderSettings();
   }, win ? 1200 : 1600);
 }
 
-function start() {
+/** เริ่มรอบ: mode = { seed, daily } (daily = วันที่ ถ้าเป็นเกาะประจำวัน) */
+function start(mode) {
   const fixed = Number(new URLSearchParams(location.search).get("seed"));
-  const seed = fixed > 0 ? Math.floor(fixed) : 1 + Math.floor(Math.random() * 99999);
+  const seed = mode?.seed ?? (fixed > 0 ? Math.floor(fixed) : 1 + Math.floor(Math.random() * 99999));
   newMatch(seed);
+  G.mode = { seed, daily: mode?.daily ?? null };
+  autoQ = createAutoQuality(autoStart);
   cam.yaw = G.player.yaw; cam.pitch = -0.25;
   $("#title").hidden = true; $("#end").hidden = true; $("#hud").hidden = false;
   document.body.classList.add("playing");
-  $("#islandNo").textContent = `เกาะ #${seed}`;
+  $("#islandNo").textContent = G.mode.daily ? `เกาะประจำวัน #${seed}` : `เกาะ #${seed}`;
   running = true;
   input.enabled = true;
   initSound();
@@ -718,6 +761,34 @@ function start() {
   if (mobile || input.touch) {
     document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
   } else canvas.requestPointerLock?.();
+}
+
+// ---------- สอนเล่น: เคล็ดลับทีละข้อ เมื่อเจอสถานการณ์นั้นครั้งแรก (จำไว้ ไม่ขึ้นซ้ำ) ----------
+const T = (touchText, keyText) => () => (mobile || input.touch ? touchText : keyText);
+const COACH = [
+  { id: "plane", when: (p) => p.phase === "plane" && G.t > 1, text: T("แตะ \"กระโดด\" ตอนเครื่องบินผ่านจุดที่อยากลง (ดูเส้นประบนแผนที่)", "กด Space ตอนเครื่องบินผ่านจุดที่อยากลง (ดูเส้นประบนแผนที่)") },
+  { id: "steer", when: (p) => p.phase === "fall", text: T("ใช้จอยซ้ายบังคับทิศ เล็งลงใกล้บ้านเพราะมีของเยอะ", "ใช้ WASD บังคับทิศ เล็งลงใกล้บ้านเพราะมีของเยอะ") },
+  { id: "loot", when: (p) => p.phase === "ground" && p.kit.weapon === "fist", text: T("หาของที่มีวงสีเหลือง = ปืน เดินไปใกล้แล้วแตะ \"เก็บ\"", "หาของที่มีวงสีเหลือง = ปืน เดินไปใกล้แล้วกด E") },
+  { id: "fire", when: (p) => p.phase === "ground" && p.kit.weapon !== "fist", text: T("ได้ปืนแล้ว! กดปุ่ม \"ยิง\" ค้างแล้วลากเพื่อเล็ง · \"เล็ง\" = ซูม", "คลิกเพื่อยิง · คลิกขวาค้าง = ซูม · R = รีโหลด") },
+  { id: "shots", when: () => G.heardShot, text: T("ลูกศรรอบเป้าบอกทิศเสียงปืน — \"หมอบ\" หลังลังหรือกำแพงหินเพื่อหลบ", "ลูกศรรอบเป้าบอกทิศเสียงปืน — กด C หมอบหลังลังหรือกำแพงหินเพื่อหลบ") },
+  { id: "zone", when: () => G.zone.started, text: T("วงสีขาวบนแผนที่คือวงถัดไป ไปให้ทันก่อนวงสีฟ้าหด อยู่นอกวงจะเสียเลือด", "วงสีขาวบนแผนที่คือวงถัดไป ไปให้ทันก่อนวงสีฟ้าหด อยู่นอกวงจะเสียเลือด") },
+  { id: "heal", when: (p) => p.phase === "ground" && p.hp < 70, text: T("เลือดลด: หลบแล้วแตะ \"พันแผล\" (ต้องมีผ้าพันแผล)", "เลือดลด: หลบแล้วกด H พันแผล (ต้องมีผ้าพันแผล)") },
+  { id: "swap", when: (p) => !!p.kit.other, text: T("มีปืน 2 กระบอกแล้ว แตะ \"สลับปืน\" — ลูกซองดีระยะใกล้ ไรเฟิลดีระยะไกล", "มีปืน 2 กระบอกแล้ว กด Q หรือ 1/2 สลับ — ลูกซองดีระยะใกล้ ไรเฟิลดีระยะไกล") },
+];
+function coach(dt) {
+  const p = G.player, el = $("#coach");
+  if (G.coachNow) {
+    G.coachT -= dt;
+    if (G.coachT > 0) return;
+    G.coachNow = null; el.classList.remove("on");
+  }
+  if (!p.alive) return;
+  const c = COACH.find((k) => !settings.coach.includes(k.id) && k.when(p));
+  if (!c) return;
+  settings.coach.push(c.id); saveSettings();
+  G.coachNow = c.id; G.coachT = 6.5;
+  el.querySelector("span").textContent = c.text();
+  el.classList.add("on");
 }
 
 // ---------- HUD ----------
@@ -900,6 +971,7 @@ const hud = (() => {
       el.cross.className = killed ? "kill" : head ? "head" : "hit";
       hitT = killed ? 0.4 : 0.15;
       sfx(killed ? "kill" : head ? "head" : "hit");
+      if (killed) vib([40, 30, 60]);
     },
     hurt(by) { flashT = 0.45; el.flash.className = "red"; if (by) addDir(by, true); },
     zoneHurt() { if (flashT <= 0.05) { flashT = 0.3; el.flash.className = "blue"; } },
@@ -919,8 +991,25 @@ const hud = (() => {
 })();
 
 // ---------- ปุ่มหน้าจอ ----------
-$("#startBtn").addEventListener("click", start);
-$("#againBtn").addEventListener("click", start);
+// โหมด: เกาะสุ่ม / เกาะประจำวัน / เกาะจากลิงก์ที่แชร์
+const linked = parseIsland(location.search);
+const today = () => bangkokDate();
+$("#startBtn").addEventListener("click", () => start(linked ? { seed: linked } : null));
+$("#dailyBtn").addEventListener("click", () => start({ seed: dailySeed(today()), daily: today() }));
+$("#againBtn").addEventListener("click", () => start(null));
+$("#sameBtn").addEventListener("click", () => start({ ...G.mode }));
+$("#shareBtn").addEventListener("click", async () => {
+  const url = `${location.origin}${location.pathname}?island=${G.seed}`;
+  const text = shareText(G.result, url);
+  try {
+    if (navigator.share && mobile) await navigator.share({ title: "SKYDROP", text });
+    else { await navigator.clipboard.writeText(text); $("#shareMsg").textContent = "คัดลอกข้อความแล้ว ส่งให้เพื่อนได้เลย"; }
+  } catch { $("#shareMsg").textContent = text; }
+});
+if (linked) {
+  $("#startBtn").textContent = `เล่นเกาะ #${linked}`;
+  $("#linkNote").textContent = `เกาะ #${linked} จากลิงก์ที่เพื่อนแชร์ — ภูมิประเทศเหมือนกันทุกเครื่อง`;
+}
 $("#pause").addEventListener("click", () => canvas.requestPointerLock?.());
 $("#ctrlText").textContent = mobile
   ? "จอยซ้าย = เดิน (ดันสุด = วิ่งเร็ว) · ลากจอขวา = หมุนกล้อง · ปุ่มยิงลากเล็งได้ · ปุ่มเล็ง = ซูม · หมอบหลังลัง/กำแพงเพื่อหลบกระสุน"
@@ -929,8 +1018,26 @@ $("#ctrlText").textContent = mobile
 // ระดับความยากและเสียง (จำไว้ในเครื่อง)
 function renderSettings() {
   for (const b of document.querySelectorAll("[data-diff]")) b.classList.toggle("on", b.dataset.diff === settings.diff);
+  for (const b of document.querySelectorAll("[data-q]")) b.classList.toggle("on", b.dataset.q === settings.quality);
   $("#soundBtn").textContent = settings.sound ? "🔊 เสียงเปิด" : "🔇 เสียงปิด";
+  $("#vibBtn").hidden = !canVibrate;
+  $("#vibBtn").textContent = settings.vibrate ? "📳 สั่นเปิด" : "📴 สั่นปิด";
+  const st = settings.stats;
+  $("#statsLine").textContent = st.games
+    ? `สถิติของคุณ: เล่น ${st.games} รอบ · ชนะ ${st.wins} · ล้มรวม ${st.kills} คน · อันดับดีสุด #${st.bestRank} · ล้มมากสุด ${st.bestKills} ต่อรอบ`
+    : "ยังไม่มีสถิติ — เล่นรอบแรกเลย!";
+  const d = today(), best = st.daily[d];
+  $("#dailyBtn").textContent = `เกาะประจำวัน #${dailySeed(d)}`;
+  $("#dailyNote").textContent = best ? `วันนี้ทำได้ดีสุด #${best.rank} · ล้ม ${best.kills}` : `${d} · ทุกคนได้เกาะเดียวกัน`;
 }
+for (const b of document.querySelectorAll("[data-q]")) {
+  b.addEventListener("click", () => { settings.quality = b.dataset.q; saveSettings(); renderSettings(); });
+}
+$("#vibBtn").addEventListener("click", () => { settings.vibrate = !settings.vibrate; saveSettings(); renderSettings(); vib(30); });
+$("#coachReset").addEventListener("click", () => { settings.coach = []; saveSettings(); $("#coachReset").textContent = "จะสอนใหม่ในรอบหน้า ✓"; });
+$("#fsBtn").addEventListener("click", () => {
+  document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
+});
 for (const b of document.querySelectorAll("[data-diff]")) {
   b.addEventListener("click", () => { settings.diff = b.dataset.diff; saveSettings(); renderSettings(); });
 }

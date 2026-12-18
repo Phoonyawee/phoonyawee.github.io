@@ -45,6 +45,7 @@
       <span id="bandages"></span>
     </div>
     <div id="toast" role="status"></div>
+    <div id="coach" role="status"><b>เคล็ดลับ</b><span></span></div>
     <div id="flash"></div>
   </div>
 
@@ -71,7 +72,23 @@
         <button data-diff="easy">ง่าย</button><button data-diff="normal">ปกติ</button><button data-diff="hard">ยาก</button>
         <button id="soundBtn" class="snd">🔊 เสียงเปิด</button>
       </div>
-      <button id="startBtn" class="primary">เริ่มเกม</button>
+      <p class="link-note" id="linkNote"></p>
+      <div class="starts">
+        <div><button id="startBtn" class="primary">เกาะสุ่ม</button><small>เกาะใหม่ทุกครั้ง</small></div>
+        <div><button id="dailyBtn" class="primary alt">เกาะประจำวัน</button><small id="dailyNote"></small></div>
+      </div>
+      <p class="stats-line" id="statsLine"></p>
+      <details class="more">
+        <summary>⚙ ตั้งค่าเพิ่มเติม</summary>
+        <div class="opts">
+          <span>คุณภาพภาพ</span>
+          <button data-q="auto">อัตโนมัติ</button><button data-q="0">ต่ำ</button><button data-q="1">กลาง</button><button data-q="2">สูง</button>
+        </div>
+        <div class="opts">
+          <button id="vibBtn" hidden>📳 สั่นเปิด</button>
+          <button id="coachReset">ดูเคล็ดลับสอนเล่นอีกครั้ง</button>
+        </div>
+      </details>
       <p class="ctrl" id="ctrlText"></p>
       <p class="note">ภาพการ์ตูน ไม่มีเลือด · คู่แข่งทั้งหมดเป็นบอท (ชื่อสมมติ) · แนะนำให้ถือมือถือแนวนอน</p>
       <a class="back" href="/#products">← กลับหน้าพอร์ต</a>
@@ -82,11 +99,18 @@
     <div class="card">
       <h2 id="endTitle">จบเกมแล้ว</h2>
       <div class="rank"><b id="endRank">#1</b><span id="endOf">จาก 20 คน</span> · <span id="endDiff"></span></div>
+      <p class="where" id="endWhere"></p>
+      <p class="news" id="endNews"></p>
       <div class="stats">
         <div><b id="endKills">0</b><span>ล้มคู่แข่ง</span></div>
         <div><b id="endTime">0:00</b><span>เวลารอด</span></div>
       </div>
-      <button id="againBtn" class="primary">เล่นอีกครั้ง (เกาะใหม่)</button>
+      <div class="starts">
+        <button id="againBtn" class="primary">เกาะใหม่</button>
+        <button id="sameBtn" class="primary alt">เกาะเดิมอีกรอบ</button>
+        <button id="shareBtn" class="primary share">แชร์ผล</button>
+      </div>
+      <p class="share-msg" id="shareMsg" aria-live="polite"></p>
       <a class="back" href="/#products">← กลับหน้าพอร์ต</a>
     </div>
   </section>
@@ -95,7 +119,7 @@
     <div class="card small"><h2>หยุดชั่วคราว</h2><p>คลิกที่จอเพื่อเล่นต่อ</p></div>
   </section>
 
-  <div id="rotate"><div>📱↻<p>หมุนมือถือเป็นแนวนอนเพื่อเล่น</p></div></div>
+  <div id="rotate"><div>📱↻<p>หมุนมือถือเป็นแนวนอนเพื่อเล่น<br><small>เกมหยุดรอให้อยู่</small></p><button id="fsBtn" class="primary">เต็มจอ + แนวนอน</button></div></div>
 
   <noscript><p class="noscript">เกมนี้ต้องเปิด JavaScript</p></noscript>
   <script type="module" src="game.js"></script>

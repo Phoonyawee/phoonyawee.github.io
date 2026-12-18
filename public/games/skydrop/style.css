@@ -131,6 +131,25 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 .opts button { font: 600 13px "Noto Sans Thai", sans-serif; background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
 .opts button.on { background: #ffd23f; color: #2a1a05; border-color: #ffd23f; }
 .opts .snd { margin-left: 8px; }
+.starts { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; align-items: flex-start; }
+.starts > div { display: flex; flex-direction: column; align-items: center; }
+.starts small { font-size: 11px; opacity: .7; margin-top: -2px; }
+.primary.alt { background: #7ed0ff; color: #08263b; box-shadow: 0 4px 0 #3f8fbf; }
+.primary.share { background: #fff; color: #1b2b3a; box-shadow: 0 4px 0 #9aa7b3; }
+.stats-line { font-size: 12px; opacity: .8; margin: 6px 0 2px; }
+.link-note:empty, .news:empty, .where:empty, .share-msg:empty { display: none; }
+.link-note { font-size: 13px; color: #7ed0ff; margin: 0 0 6px; }
+.news { color: #ffd23f; font-weight: 700; margin: 4px 0; }
+.where { font-size: 13px; opacity: .8; margin: 2px 0; }
+.share-msg { font-size: 12px; white-space: pre-line; opacity: .85; user-select: text; -webkit-user-select: text; }
+.more { margin-top: 6px; font-size: 13px; }
+.more summary { cursor: pointer; opacity: .8; }
+.more .opts { margin: 6px 0; }
+#coach { position: absolute; left: 50%; top: 21%; transform: translate(-50%, -6px); max-width: min(560px, 80vw); background: rgba(255,210,63,.95); color: #1b1b1b; text-shadow: none; padding: 8px 14px; border-radius: 10px; font-size: 14px; line-height: 1.45; opacity: 0; transition: opacity .3s, transform .3s; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+#coach b { margin-right: 8px; }
+#coach.on { opacity: 1; transform: translate(-50%, 0); }
+.touch #coach { top: 104px; font-size: 13px; }
+#rotate button { margin-top: 12px; font-size: 16px; }
 .back { display: block; width: fit-content; margin-left: auto; margin-right: auto; margin-top: 8px; color: #9fd4f0; font-size: 14px; }
 .rank b { display: block; font-size: 64px; color: #ffd23f; line-height: 1; }
 .rank span { opacity: .8; }
@@ -144,7 +163,8 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 @media (max-height: 460px) {
   .card { padding: 10px 18px; }
   .card h1 { font-size: 32px; letter-spacing: 4px; }
-  .card .badge, .card .note, .card .sub { display: none; }
+  .card .badge, .card .note, .card .sub, #title .card > p.ctrl, #title .card > p:nth-of-type(3) { display: none; }
+  .starts small { font-size: 10px; }
   .opts { margin: 2px 0 6px; }
   .card p { font-size: 13px; }
   .primary { padding: 8px 28px; font-size: 18px; }
