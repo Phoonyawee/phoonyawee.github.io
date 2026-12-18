@@ -1,6 +1,6 @@
 // SKYDROP — ร่มดิ่งเกาะร้าง: เกม battle royale ออฟไลน์ เล่นกับบอท (เกมต้นฉบับ ไม่อิงเกมใด)
 import * as THREE from "three-sky";
-import { makeWorld, makeColliders, moveCircle, rayWorld, rayActor, SHORE } from "./lib/world.js";
+import { makeWorld, makeTerrain, makeColliders, moveCircle, rayWorld, rayActor, SHORE } from "./lib/world.js";
 import {
   WEAPONS, damageAt, applyDamage, spreadDir, makeCircles, zoneAt, newKit, pickUp, reload as reloadKit,
   dropsOf, lootLabel, botNames, fmtTime, BANDAGE, MAX_HP, lootValue, isDry, swapWeapon, otherReady,
@@ -731,7 +731,7 @@ function endMatch(win) {
     G.result = { ...result, of: N_BOTS + 1, seed: G.seed, diff: DIFFICULTY[settings.diff].name };
     const NEWS = { rank: "อันดับดีที่สุดใหม่!", kills: "ล้มคู่แข่งมากที่สุดใหม่!", daily: "ทำได้ดีขึ้นในเกาะประจำวัน!" };
     $("#endNews").textContent = rec.news.map((n) => NEWS[n]).join(" · ");
-    $("#endWhere").textContent = G.mode.daily ? `เกาะประจำวัน ${G.mode.daily} (#${G.seed})` : `เกาะ #${G.seed}`;
+    $("#endWhere").textContent = `${G.mode.daily ? `เกาะประจำวัน ${G.mode.daily} (#${G.seed})` : `เกาะ #${G.seed}`} · ${G.world.kind.name}`;
     $("#endTitle").textContent = win ? "ผู้รอดชีวิตคนสุดท้าย!" : "จบเกมแล้ว";
     $("#endRank").textContent = `#${G.deathRank}`;
     $("#endOf").textContent = `จาก ${N_BOTS + 1} คน`;
@@ -758,7 +758,10 @@ function start(mode) {
   cam.yaw = G.player.yaw; cam.pitch = -0.25;
   $("#title").hidden = true; $("#end").hidden = true; $("#hud").hidden = false;
   document.body.classList.add("playing");
-  $("#islandNo").textContent = G.mode.daily ? `เกาะประจำวัน #${seed}` : `เกาะ #${seed}`;
+  const isl = $("#islandNo"), kindEl = document.createElement("small");
+  isl.textContent = G.mode.daily ? `เกาะประจำวัน #${seed}` : `เกาะ #${seed}`;
+  kindEl.textContent = G.world.kind.name; isl.append(kindEl);
+  hud.toast(`🏝 ${G.world.kind.name}`, 4);
   running = true;
   input.enabled = true;
   initSound();
@@ -771,7 +774,7 @@ function start(mode) {
 // ---------- สอนเล่น: เคล็ดลับทีละข้อ เมื่อเจอสถานการณ์นั้นครั้งแรก (จำไว้ ไม่ขึ้นซ้ำ) ----------
 const T = (touchText, keyText) => () => (mobile || input.touch ? touchText : keyText);
 const COACH = [
-  { id: "plane", when: (p) => p.phase === "plane" && G.t > 1, text: T("แตะ \"กระโดด\" ตอนเครื่องบินผ่านจุดที่อยากลง (ดูเส้นประบนแผนที่)", "กด Space ตอนเครื่องบินผ่านจุดที่อยากลง (ดูเส้นประบนแผนที่)") },
+  { id: "plane", when: (p) => p.phase === "plane" && G.t > 4.5, text: T("แตะ \"กระโดด\" ตอนเครื่องบินผ่านจุดที่อยากลง (ดูเส้นประบนแผนที่)", "กด Space ตอนเครื่องบินผ่านจุดที่อยากลง (ดูเส้นประบนแผนที่)") },
   { id: "steer", when: (p) => p.phase === "fall", text: T("ใช้จอยซ้ายบังคับทิศ เล็งลงใกล้บ้านเพราะมีของเยอะ", "ใช้ WASD บังคับทิศ เล็งลงใกล้บ้านเพราะมีของเยอะ") },
   { id: "loot", when: (p) => p.phase === "ground" && p.kit.weapon === "fist", text: T("หาของที่มีวงสีเหลือง = ปืน เดินไปใกล้แล้วแตะ \"เก็บ\"", "หาของที่มีวงสีเหลือง = ปืน เดินไปใกล้แล้วกด E") },
   { id: "fire", when: (p) => p.phase === "ground" && p.kit.weapon !== "fist", text: T("ได้ปืนแล้ว! กดปุ่ม \"ยิง\" ค้างแล้วลากเพื่อเล็ง · \"เล็ง\" = ซูม", "คลิกเพื่อยิง · คลิกขวาค้าง = ซูม · R = รีโหลด") },
@@ -851,9 +854,10 @@ const hud = (() => {
     const S = 200, W = 420;
     base = document.createElement("canvas"); base.width = base.height = S;
     const c = base.getContext("2d"), img = c.createImageData(S, S);
+    const rgb = (n) => [n >> 16, (n >> 8) & 255, n & 255], grass = rgb(G.world.theme.grass), sand = rgb(G.world.theme.sand);
     for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
       const x = (i / S - 0.5) * W, z = (j / S - 0.5) * W, h = G.world.heightAt(x, z);
-      const col = h < 0 ? [63, 150, 200] : h < 1.6 ? [232, 212, 154] : h > 14 ? [150, 146, 136] : [Math.round(124 - h * 3), Math.round(191 - h * 3), Math.round(90 - h * 2)];
+      const col = h < 0 ? [63, 150, 200] : h < 1.6 ? sand : h > 14 ? [150, 146, 136] : [Math.round(grass[0] - h * 3), Math.round(grass[1] - h * 3), Math.round(grass[2] - h * 2)];
       img.data.set([...col, 255], (j * S + i) * 4);
     }
     c.putImageData(img, 0, 0);
@@ -980,9 +984,9 @@ const hud = (() => {
     },
     hurt(by) { flashT = 0.45; el.flash.className = "red"; if (by) addDir(by, true); },
     zoneHurt() { if (flashT <= 0.05) { flashT = 0.3; el.flash.className = "blue"; } },
-    toast(msg) {
+    toast(msg, sec = 1.8) {
       if (!msg) return;
-      el.toast.textContent = msg; el.toast.classList.add("on"); toastT = 1.8;
+      el.toast.textContent = msg; el.toast.classList.add("on"); toastT = sec;
     },
     feed(msg, mine) {
       const li = document.createElement("li");
@@ -1027,7 +1031,7 @@ function showPauseView(name) {
   for (const v of document.querySelectorAll("#pause [data-pview]")) v.hidden = v.dataset.pview !== name;
   if (name === "settings") $("#pauseSettings").append($("#settingsBox"));
   quitArmed = false; $("#quitBtn").classList.remove("sure"); $("#quitBtn").textContent = "ออกไปเมนูหลัก";
-  $("#pauseInfo").textContent = G ? `${$("#islandNo").textContent} · เหลือ ${G.actors.filter((a) => a.alive).length} คน · บอทระดับ${DIFFICULTY[settings.diff].name}` : "";
+  $("#pauseInfo").textContent = G ? `เกาะ #${G.seed} · ${G.world.kind.name} · เหลือ ${G.actors.filter((a) => a.alive).length} คน · บอทระดับ${DIFFICULTY[settings.diff].name}` : "";
   renderSettings();
 }
 let quitArmed = false;
@@ -1060,6 +1064,7 @@ $("#ctrlText").textContent = $("#pauseCtrl").textContent = mobile
   : "WASD = เดิน · Shift = วิ่งเร็ว · C = หมอบ · เมาส์ = เล็ง · คลิก = ยิง · คลิกขวาค้าง = ซูม · Q/1/2 = สลับปืน · Space = กระโดด/กางร่ม · E = เก็บ · R = รีโหลด · H = พันแผล";
 
 // ระดับความยากและเสียง (จำไว้ในเครื่อง)
+const dailyKind = { date: null, name: "" };
 function renderSettings() {
   for (const b of document.querySelectorAll("[data-diff]")) b.classList.toggle("on", b.dataset.diff === settings.diff);
   for (const b of document.querySelectorAll("[data-q]")) b.classList.toggle("on", b.dataset.q === settings.quality);
@@ -1073,7 +1078,8 @@ function renderSettings() {
   $("#menuInfo").textContent = `บอทระดับ${DIFFICULTY[settings.diff].name} · ${settings.sound ? "เสียงเปิด" : "เสียงปิด"} · ปรับได้ที่ "ตั้งค่า"`;
   const cells = [[st.games, "รอบที่เล่น"], [st.wins, "ชนะ"], [st.kills, "ล้มรวม"], [st.bestRank ? `#${st.bestRank}` : "-", "อันดับดีสุด"], [st.bestKills, "ล้มมากสุด/รอบ"], [fmtTime(st.time), "เวลาเล่นรวม"]];
   $("#statGrid").replaceChildren(...cells.map(([v, k]) => { const el = document.createElement("div"); el.innerHTML = "<b></b><span></span>"; el.firstChild.textContent = v; el.lastChild.textContent = k; return el; }));
-  $("#dailyNote").textContent = best ? `วันนี้ทำได้ดีสุด #${best.rank} · ล้ม ${best.kills}` : `${d} · ทุกคนได้เกาะเดียวกัน`;
+  if (dailyKind.date !== d) { dailyKind.date = d; dailyKind.name = makeTerrain(dailySeed(d)).name; }
+  $("#dailyNote").textContent = best ? `${dailyKind.name} · วันนี้ทำได้ดีสุด #${best.rank}` : `${dailyKind.name} · ทุกคนได้เกาะเดียวกัน`;
 }
 for (const b of document.querySelectorAll("[data-q]")) {
   b.addEventListener("click", () => { settings.quality = b.dataset.q; saveSettings(); renderSettings(); });

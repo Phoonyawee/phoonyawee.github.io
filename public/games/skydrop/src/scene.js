@@ -12,7 +12,8 @@ function terrainMesh(world, seg) {
   const colors = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) pos.setY(i, world.heightAt(pos.getX(i), pos.getZ(i)));
   const c = new THREE.Color();
-  const sand = new THREE.Color(0xe8d49a), grass = new THREE.Color(0x7cbf5a), grass2 = new THREE.Color(0x5e9e48),
+  const th = world.theme ?? { sand: 0xe8d49a, grass: 0x7cbf5a, grass2: 0x5e9e48 };
+  const sand = new THREE.Color(th.sand), grass = new THREE.Color(th.grass), grass2 = new THREE.Color(th.grass2),
     rock = new THREE.Color(0x9a9488), sea = new THREE.Color(0xc9b77f);
   for (let i = 0; i < pos.count; i += 3) {
     // สีต่อสามเหลี่ยม (ดู low-poly)
@@ -109,7 +110,8 @@ export function buildScene(world, { mobile }) {
   scene.add(instanced(trunkGeo, lam(0x7a5236), world.trees, (t, p, e, s) => { p.set(t.x, t.y + 0.7 * t.s, t.z); s.setScalar(t.s); }));
   const crowns = instanced(crownGeo, lam(0xffffff), world.trees, (t, p, e, s, i) => { p.set(t.x, t.y + 3 * t.s, t.z); e.set(0, i, 0); s.setScalar(t.s); });
   const tc = new THREE.Color();
-  world.trees.forEach((t, i) => crowns.setColorAt(i, tc.setHSL(0.27 + (i % 5) * 0.015, 0.45, 0.3 + (i % 3) * 0.04)));
+  const hue = world.theme?.treeHue ?? 0.27, sat = hue < 0.15 ? 0.6 : 0.45; // ใบไม้เปลี่ยนสี = ส้ม-แดง-เหลือง
+  world.trees.forEach((t, i) => crowns.setColorAt(i, tc.setHSL(hue + (i % 5) * (hue < 0.15 ? 0.02 : 0.015), sat, 0.3 + (i % 3) * 0.04)));
   scene.add(crowns);
   scene.add(instanced(new THREE.IcosahedronGeometry(1, 0), lam(0x9b968c, { flatShading: true }), world.rocks,
     (k, p, e, s, i) => { p.set(k.x, k.y - k.r * 0.25, k.z); e.set(i, i * 2, 0); s.set(k.r, k.r * 0.75, k.r); }));

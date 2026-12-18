@@ -29,19 +29,88 @@ function makeNoise(r, size = 64) {
   };
 }
 
-/** ความสูงของพื้น: เนินหลายระดับ คูณด้วยรูปเกาะ (ขอบเกาะไม่กลมเป๊ะ) */
+/** รูปทรงเกาะ: แต่ละเลขสุ่มได้ทรงต่างกัน (ทุกทรงอยู่ในวงแรกรัศมี ~175 ม.) */
+export const SHAPES = [
+  { id: "round", name: "เกาะกลม" },
+  { id: "long", name: "เกาะยาว" },
+  { id: "twin", name: "เกาะแฝด" },
+  { id: "bay", name: "เกาะอ่าวใหญ่" },
+  { id: "tri", name: "เกาะสามแหลม" },
+];
+/** โทนสีของเกาะ (ใช้ตอนวาด) และความหนาแน่นของป่า */
+export const THEMES = [
+  { id: "green", name: "เขียวชอุ่ม", grass: 0x7cbf5a, grass2: 0x5e9e48, sand: 0xe8d49a, treeHue: 0.27, trees: 240 },
+  { id: "dry", name: "ทุ่งหญ้าแห้ง", grass: 0xb7b65e, grass2: 0x8f9a4c, sand: 0xecd8a4, treeHue: 0.2, trees: 150 },
+  { id: "forest", name: "ป่าทึบ", grass: 0x5fa54e, grass2: 0x3f7d3c, sand: 0xdcc890, treeHue: 0.3, trees: 340 },
+  { id: "autumn", name: "ใบไม้เปลี่ยนสี", grass: 0x9cbf5a, grass2: 0x7a9a46, sand: 0xe8d49a, treeHue: 0.08, trees: 230 },
+];
+
+/** ระยะแบบปรับสเกล (0 = ศูนย์กลางก้อนดิน, 1 = ขอบ) ของวงรีที่หมุนได้ */
+function lobe(x, z, cx, cz, rx, rz, rot) {
+  const dx = x - cx, dz = z - cz, c = Math.cos(rot), s = Math.sin(rot);
+  return Math.hypot((dx * c + dz * s) / rx, (-dx * s + dz * c) / rz);
+}
+
+/** ความสูงของพื้น: ทรงเกาะ + เนินหลายระดับ (+ ภูเขาบางเกาะ) ขอบเกาะไม่เรียบ */
 export function makeTerrain(seed) {
   const r = rng(seed);
   const n1 = makeNoise(r), n2 = makeNoise(r), n3 = makeNoise(r), edge = makeNoise(r);
+  const k = rng(seed * 7919 + 3); // ค่าสุ่มของทรงเกาะ แยกจากเสียงรบกวน
+  const shape = SHAPES[Math.floor(k() * SHAPES.length)];
+  const theme = THEMES[Math.floor(k() * THEMES.length)];
+  const rot = k() * Math.PI * 2;
+  const R = ISLAND_R;
+  let q; // ระยะปรับสเกลจากทรงเกาะ (x, z หน่วยเมตร)
+  if (shape.id === "long") q = (x, z) => lobe(x, z, 0, 0, 1.08 * R, 0.62 * R, rot);
+  else if (shape.id === "twin") {
+    const ox = Math.cos(rot) * 0.46 * R, oz = Math.sin(rot) * 0.46 * R;
+    // สองก้อน + คอดินตรงกลาง (เดินข้ามได้เสมอ)
+    q = (x, z) => Math.min(lobe(x, z, ox, oz, 0.6 * R, 0.6 * R, 0), lobe(x, z, -ox, -oz, 0.6 * R, 0.6 * R, 0), lobe(x, z, 0, 0, 0.7 * R, 0.34 * R, rot));
+  } else if (shape.id === "tri") {
+    const cs = [0, 1, 2].map((i) => [Math.cos(rot + i * 2.094) * 0.48 * R, Math.sin(rot + i * 2.094) * 0.48 * R]);
+    q = (x, z) => Math.min(lobe(x, z, 0, 0, 0.5 * R, 0.5 * R, 0), ...cs.map(([cx, cz]) => lobe(x, z, cx, cz, 0.56 * R, 0.56 * R, 0)));
+  } else if (shape.id === "bay") {
+    const bx = Math.cos(rot) * 0.95 * R, bz = Math.sin(rot) * 0.95 * R, br = 0.5 * R;
+    q = (x, z) => Math.max(Math.hypot(x, z) / R, br / Math.max(1, Math.hypot(x - bx, z - bz)));
+  } else q = (x, z) => Math.hypot(x, z) / R;
+
+  const amp = 9 + k() * 11, scale = 55 + k() * 35;
+  // ภูเขา: บางเกาะมียอดสูงหนึ่งลูก
+  const peak = k() < 0.5 ? { a: k() * Math.PI * 2, d: k() * 0.4 * R, h: 9 + k() * 9, r: 28 + k() * 18 } : null;
+  if (peak) { peak.x = Math.cos(peak.a) * peak.d; peak.z = Math.sin(peak.a) * peak.d; }
   const heightAt = (x, z) => {
-    const d = Math.hypot(x, z);
     const ang = Math.atan2(z, x);
-    const rim = ISLAND_R * (0.86 + 0.28 * edge(Math.cos(ang) * 2 + 7, Math.sin(ang) * 2 + 7));
-    const mask = 1 - Math.min(1, Math.max(0, (d - rim * 0.55) / (rim * 0.45)));
-    const hills = n1(x / 70, z / 70) * 14 + n2(x / 28, z / 28) * 5 + n3(x / 11, z / 11) * 1.2;
+    const rim = 0.82 + 0.3 * edge(Math.cos(ang) * 3 + 7, Math.sin(ang) * 3 + 7);
+    const d = q(x, z) / rim;
+    const mask = 1 - Math.min(1, Math.max(0, (d - 0.55) / 0.45));
+    let hills = n1(x / scale, z / scale) * amp + n2(x / 28, z / 28) * 5 + n3(x / 11, z / 11) * 1.2;
+    if (peak) hills += peak.h * Math.exp(-((x - peak.x) ** 2 + (z - peak.z) ** 2) / (peak.r * peak.r));
     return mask * mask * (3 + hills) - (1 - mask) * 4;
   };
-  return { heightAt };
+  return { heightAt, shape, theme, hasPeak: !!peak, name: `${shape.name}${peak ? "มีภูเขา" : ""} · ${theme.name}` };
+}
+
+/** สัดส่วนพื้นดินที่เดินถึงกันจากผืนใหญ่สุด (ตรวจว่าเกาะไม่ขาดเป็นเกาะเล็กแยกกัน) */
+export function landConnectivity(heightAt, step = 4) {
+  const n = Math.ceil(440 / step), at = (i, j) => heightAt(i * step - 220, j * step - 220) > SHORE;
+  const seen = new Uint8Array(n * n);
+  let total = 0, best = 0;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    if (!at(i, j)) continue;
+    total++;
+    if (seen[j * n + i]) continue;
+    let size = 0;
+    const stack = [[i, j]]; seen[j * n + i] = 1;
+    while (stack.length) {
+      const [a, b] = stack.pop(); size++;
+      for (const [c, d] of [[a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]]) {
+        if (c < 0 || d < 0 || c >= n || d >= n || seen[d * n + c] || !at(c, d)) continue;
+        seen[d * n + c] = 1; stack.push([c, d]);
+      }
+    }
+    best = Math.max(best, size);
+  }
+  return total ? best / total : 0;
 }
 
 /** ความชันโดยประมาณ (เมตรต่อเมตร) */
@@ -72,7 +141,7 @@ function rollLoot(r) {
   return { kind: "vest", amount: 50 };
 }
 
-const PLACE_NAMES = ["หมู่บ้านริมหาด", "ฟาร์มกังหัน", "ท่าเรือเก่า", "เนินสถานีวิทยุ", "ลานไม้ซุง", "โรงสีร้าง"];
+const PLACE_NAMES = ["หมู่บ้านริมหาด", "ฟาร์มกังหัน", "ท่าเรือเก่า", "เนินสถานีวิทยุ", "ลานไม้ซุง", "โรงสีร้าง", "บ้านไร่ปลายนา", "ตลาดน้ำร้าง", "ค่ายพักแรม", "หมู่บ้านชาวประมง", "สวนมะพร้าว", "โรงเรียนเก่า", "ประภาคาร", "เหมืองหินร้าง"];
 
 /**
  * สร้างทั้งเกาะ: พื้น บ้าน ต้นไม้ หิน ของ และเส้นทางเครื่องบิน
@@ -80,11 +149,11 @@ const PLACE_NAMES = ["หมู่บ้านริมหาด", "ฟาร์
  */
 export function makeWorld(seed) {
   const r = rng(seed * 9973 + 17);
-  const { heightAt } = makeTerrain(seed);
+  const { heightAt, shape, theme, name: kindName } = makeTerrain(seed);
   const land = (x, z, min = 1.2) => heightAt(x, z) > min;
   const pick = (tries, ok) => {
     for (let i = 0; i < tries; i++) {
-      const a = r() * Math.PI * 2, d = Math.sqrt(r()) * ISLAND_R;
+      const a = r() * Math.PI * 2, d = Math.sqrt(r()) * ISLAND_R * 1.12;
       const p = { x: Math.cos(a) * d, z: Math.sin(a) * d };
       if (ok(p)) return p;
     }
@@ -93,8 +162,9 @@ export function makeWorld(seed) {
   const houses = [], places = [], trees = [], rocks = [], loot = [];
   const clear = (x, z, pad) => houses.every((h) => Math.abs(x - h.x) > h.w / 2 + pad || Math.abs(z - h.z) > h.d / 2 + pad);
 
-  // หมู่บ้าน 5-6 แห่ง แต่ละแห่ง 3-5 หลัง บนที่ราบ
-  for (const name of PLACE_NAMES) {
+  // หมู่บ้าน 4-6 แห่ง (ชื่อสุ่มจากรายการ) แต่ละแห่ง 3-5 หลัง บนที่ราบ
+  const names = PLACE_NAMES.map((n) => [r(), n]).sort((p, q) => p[0] - q[0]).map((p) => p[1]).slice(0, 4 + Math.floor(r() * 3));
+  for (const name of names) {
     const c = pick(400, (p) => land(p.x, p.z, 2) && slopeAt(heightAt, p.x, p.z) < 0.25 && places.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 60));
     if (!c) continue;
     places.push({ name, x: c.x, z: c.z });
@@ -119,7 +189,7 @@ export function makeWorld(seed) {
     }
   }
   // ต้นไม้และหิน
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < theme.trees; i++) {
     const p = pick(20, (q) => land(q.x, q.z, 1.5) && clear(q.x, q.z, 2.5));
     if (p) trees.push({ x: p.x, z: p.z, s: 0.8 + r() * 0.6, y: heightAt(p.x, p.z) });
   }
@@ -165,7 +235,8 @@ export function makeWorld(seed) {
     to: { x: dir.x * 230 + nrm.x * off, z: dir.z * 230 + nrm.z * off },
     alt: 110, speed: 34,
   };
-  return { seed, heightAt, houses, trees, rocks, loot, places, plane, covers };
+  const kind = { shape: shape.id, theme: theme.id, name: kindName };
+  return { seed, heightAt, houses, trees, rocks, loot, places, plane, covers, kind, theme };
 }
 
 // ---------- ชนสิ่งกีดขวาง ----------

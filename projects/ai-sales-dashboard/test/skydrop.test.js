@@ -317,3 +317,25 @@ test("skydrop เฟส 4: สมดุล — มือเปล่าไม่
   const guns = makeWorld(42).loot.filter((l) => l.kind === "weapon");
   assert.ok(guns.length > 20 && guns.every((g) => g.amount === GUN_AMMO[g.weapon]));
 });
+
+test("skydrop: เกาะสุ่มหลากหลาย — ทรง/สี/ชื่อหมู่บ้านต่างกัน เดินถึงกันได้ และอยู่ในวงแรก", async () => {
+  const W = await import("../../../public/games/skydrop/lib/world.js");
+  const shapes = new Set(), themes = new Set(), nameSets = new Set();
+  for (let s = 1; s <= 60; s++) {
+    const t = W.makeTerrain(s);
+    shapes.add(t.shape.id); themes.add(t.theme.id);
+    assert.ok(W.landConnectivity(t.heightAt, 6) > 0.97, `เกาะ ${s} (${t.shape.id}) ขาดเป็นหลายก้อน`);
+    for (let a = 0; a < 32; a++) {
+      const x = Math.cos(a / 32 * Math.PI * 2) * 175, z = Math.sin(a / 32 * Math.PI * 2) * 175;
+      assert.ok(t.heightAt(x, z) < W.SHORE, `เกาะ ${s} ยื่นออกนอกวงแรก`);
+    }
+    if (s <= 12) nameSets.add(W.makeWorld(s).places.map((p) => p.name).sort().join("/"));
+  }
+  assert.equal(shapes.size, W.SHAPES.length, "ทุกทรงต้องออกได้");
+  assert.equal(themes.size, W.THEMES.length, "ทุกโทนสีต้องออกได้");
+  assert.ok(nameSets.size >= 10, "ชื่อหมู่บ้านไม่ซ้ำกันทุกเกาะ");
+  const a = W.makeWorld(777), b = W.makeWorld(777);
+  assert.equal(a.kind.name, b.kind.name, "เลขเกาะเดียวกัน = เกาะเดียวกันทุกเครื่อง");
+  assert.equal(a.heightAt(12.3, -45.6), b.heightAt(12.3, -45.6));
+  for (let s = 1; s <= 20; s++) assert.ok(W.makeWorld(s).loot.filter((l) => l.kind === "weapon").length >= 20, `เกาะ ${s} มีปืนน้อยเกินไป`);
+});
