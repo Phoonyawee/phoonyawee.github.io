@@ -92,6 +92,8 @@ export function sfx(name, pan = 0) {
     case "jump": noise({ dur: 0.35, freq: 1500, type: "bandpass", vol: 0.35, sweep: 0.4, attack: 0.02 }); break;
     case "land": noise({ dur: 0.2, freq: 300, vol: 0.5 }); break;
     case "zone": tone({ freq: 660, dur: 0.15, vol: 0.12 }); tone({ freq: 660, dur: 0.15, vol: 0.12, delay: 0.25 }); break;
+    case "crash": noise({ dur: 0.3, freq: 180, vol: 0.7, pan }); tone({ freq: 90, to: 40, dur: 0.2, vol: 0.3, pan }); break;
+    case "door": tone({ freq: 300, dur: 0.06, type: "square", vol: 0.1 }); tone({ freq: 220, dur: 0.06, type: "square", vol: 0.1, delay: 0.08 }); break;
     case "zoom": tone({ freq: 900, to: 1300, dur: 0.06, vol: 0.06 }); break;
     case "win": [523, 659, 784, 1046].forEach((f, i) => tone({ freq: f, dur: 0.3, vol: 0.2, delay: i * 0.13 })); break;
     case "lose": [392, 330, 262].forEach((f, i) => tone({ freq: f, dur: 0.35, vol: 0.18, delay: i * 0.18 })); break;
@@ -115,4 +117,23 @@ export function planeHum(on) {
     hum.src.stop(ctx.currentTime + 1.2);
     hum = null;
   }
+}
+
+/** เสียงเครื่องยนต์รถ: level = null ปิด, 0..1 = ความเร็ว (เสียงสูงขึ้นตามความเร็ว) */
+let engine = null;
+export function carEngine(level, vol = 1) {
+  if (!ctx) return;
+  if (level == null) {
+    if (engine) { engine.g.gain.setTargetAtTime(0, ctx.currentTime, 0.15); engine.o.stop(ctx.currentTime + 0.8); engine = null; }
+    return;
+  }
+  if (!engine) {
+    const o = ctx.createOscillator(); o.type = "sawtooth";
+    const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 420;
+    const g = ctx.createGain(); g.gain.value = 0;
+    o.connect(f).connect(g).connect(master); o.start();
+    engine = { o, g };
+  }
+  engine.o.frequency.setTargetAtTime(48 + level * 95, ctx.currentTime, 0.08);
+  engine.g.gain.setTargetAtTime(enabled ? (0.07 + level * 0.09) * vol : 0, ctx.currentTime, 0.1);
 }

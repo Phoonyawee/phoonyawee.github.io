@@ -7,9 +7,10 @@ import {
   HEIGHT, SPEED, zoomOf, spreadMul, RANK,
 } from "./lib/rules.js";
 import { newBrain, chooseDrop, decide, checkStuck, aimError, engageRange, skillFor, DIFFICULTY } from "./lib/bots.js";
-import { initSound, setSound, gunshot, sfx, planeHum } from "./src/sound.js";
+import { initSound, setSound, gunshot, sfx, planeHum, carEngine } from "./src/sound.js";
+import { CAR, stepCar, exitSpot, ramDamage } from "./lib/vehicle.js";
 import { bangkokDate, dailySeed, parseIsland, recordMatch, emptyStats, shareText, QUALITY, createAutoQuality } from "./lib/meta.js";
-import { buildScene, makeActorMesh, poseActor, makePlane, makeLootMesh, disposeScene, SHIRTS } from "./src/scene.js";
+import { buildScene, makeActorMesh, poseActor, makePlane, makeLootMesh, disposeScene, SHIRTS, makeCarMesh, poseCar } from "./src/scene.js";
 import { createInput } from "./src/input.js";
 
 const $ = (s) => document.querySelector(s);
@@ -109,8 +110,14 @@ function newMatch(seed) {
   const player = mk(0, false);
   for (let i = 1; i <= N_BOTS; i++) mk(i, true);
 
+  const cars = world.vehicles.map((c, i) => {
+    const v = { id: i, x: c.x, z: c.z, y: world.heightAt(c.x, c.z), yaw: c.yaw, speed: 0, pitch: 0, roll: 0, steerVis: 0, driver: null, mesh: makeCarMesh(c.color) };
+    built.scene.add(v.mesh.root);
+    return v;
+  });
   const loot = new Map();
   G = {
+    cars, nearCar: null, carFirst: false, lookAt: -9, carHint: 0,
     seed, world, cols, circles, actors, player, loot, ...built, tracerMesh: built.tracers, plane, planeLen, planeDur: planeLen / world.plane.speed,
     t: 0, over: false, endAt: 0, nextLootId: 10000, tracers: [], feed: [], lootTick: 0, zone: zoneAt(circles, 0),
     deathRank: 0, killLog: [], startedAt: performance.now(), aimK: 0, aimToggle: false, zoneBeep: 0,
@@ -194,11 +201,119 @@ function groundMove(a, dx, dz, dt) {
     const p = moveCircle(G.world, G.cols, a.x, a.z, dx, dz);
     a.x = p.x; a.z = p.z;
   }
+  pushFromCars(a);
   const g = G.world.heightAt(a.x, a.z);
   a.vy -= GRAV * dt;
   a.y += a.vy * dt;
   if (a.y <= g) { a.y = g; a.vy = 0; a.onGround = true; } else a.onGround = a.y - g < 0.05;
   a.moving = Math.hypot(a.x - before.x, a.z - before.z) > 0.2 * dt;
+}
+
+// ---------- รถบักกี้ ----------
+const CAR_REACH = 3.4;
+/** รถเป็นสิ่งกีดขวาง: ตัวรถประมาณเป็นวงกลม 2 วง (หน้า/หลัง) */
+function pushFromCars(a) {
+  for (const c of G.cars) {
+    if (Math.abs(c.x - a.x) > 4 || Math.abs(c.z - a.z) > 4 || Math.abs(c.y - a.y) > 2.2) continue;
+    for (const k of [-0.8, 0.8]) {
+      const cx = c.x + Math.sin(c.yaw) * k, cz = c.z + Math.cos(c.yaw) * k;
+      const ex = a.x - cx, ez = a.z - cz, d = Math.hypot(ex, ez), r = 1.05 + 0.45;
+      if (d < r && d > 1e-4) { a.x = cx + (ex / d) * r; a.z = cz + (ez / d) * r; }
+    }
+  }
+}
+function nearestCar(a, maxD = CAR_REACH) {
+  let best = null, bd = maxD;
+  for (const c of G.cars) {
+    const d = Math.hypot(c.x - a.x, c.z - a.z) - 1.2;
+    if (!c.driver && d < bd && Math.abs(c.y - a.y) < 2.5) { bd = d; best = c; }
+  }
+  return best;
+}
+function enterCar(a, c) {
+  if (c.driver || a.car) return;
+  c.driver = a; a.car = c;
+  G.carRides = (G.carRides || 0) + 1;
+  a.crouch = false; a.aiming = false; a.sprint = false; a.healing = false; a.h = HEIGHT.stand;
+  a.carT = 0; a.carStuck = 0; a.carRev = 0; a.carCrash = 0;
+  if (a === G.player) { sfx("door"); G.aimToggle = false; G.carHint = 5; G.lookAt = -9; }
+}
+function leaveCar(a) {
+  const c = a.car;
+  if (!c) return;
+  const p = exitSpot(c, G.world, G.cols);
+  a.x = p.x; a.z = p.z; a.y = G.world.heightAt(p.x, p.z); a.vy = 0;
+  c.driver = null; a.car = null;
+  c.speed *= 0.5;
+  if (a.bot) a.carCool = G.t + 20;
+  if (a === G.player) { sfx("door"); carEngine(null); }
+}
+/** ขับรถ 1 ช่วง: ฟิสิกส์ ชนรถคันอื่น ชนคน แล้วพาคนขับไปด้วย */
+function driveCar(c, ctl, dt) {
+  const a = c.driver;
+  const r = stepCar(c, ctl, dt, G.world, G.cols);
+  for (const o of G.cars) {
+    if (o === c) continue;
+    const ex = c.x - o.x, ez = c.z - o.z, d = Math.hypot(ex, ez);
+    if (d < 2.7 && d > 1e-4) {
+      c.x = o.x + (ex / d) * 2.7; c.z = o.z + (ez / d) * 2.7;
+      if (Math.abs(c.speed) > 3) { r.crash = Math.max(r.crash, Math.abs(c.speed)); o.speed += c.speed * 0.3; c.speed *= -0.25; }
+    }
+  }
+  c.steerVis = ctl.steer || 0;
+  if (r.crash > 8) {
+    sfx("crash", hearing(c.x, c.z, 60).pan);
+    if (a) {
+      a.carCrash = (a.carCrash || 0) + 1;
+      if (r.crash > 11) { // ชนแรง: เจ็บเล็กน้อย แต่ไม่ตายเพราะชนเอง
+        a.hp = Math.max(1, a.hp - Math.round((r.crash - 11) * 3));
+        if (a === G.player) { hud.hurt(null); vib(60); }
+      }
+    }
+  }
+  // ชนคน
+  if (Math.abs(c.speed) > CAR.ramMin && a) {
+    const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw), dir = Math.sign(c.speed);
+    for (const b of G.actors) {
+      if (!b.alive || b === a || b.car || b.phase !== "ground" || Math.abs(b.y - c.y) > 2) continue;
+      const rx = b.x - c.x, rz = b.z - c.z;
+      const along = (rx * fx + rz * fz) * dir, side = rx * fz - rz * fx;
+      if (along < 0 || along > 2.5 || Math.abs(side) > 1.4 || G.t - (b.ramAt ?? -9) < 0.8) continue;
+      b.ramAt = G.t;
+      const dmg = ramDamage(c.speed);
+      const push = moveCircle(G.world, G.cols, b.x, b.z, (side >= 0 ? 1 : -1) * fz * 1.8 + fx * dir * 1.2, -(side >= 0 ? 1 : -1) * fx * 1.8 + fz * dir * 1.2);
+      b.x = push.x; b.z = push.z;
+      const died = hurt(b, dmg, a, "ชนรถ");
+      if (a === G.player) { hud.hitMark(false, died); hud.dmgNum(chest(b), dmg, false); }
+      sfx("crash", hearing(c.x, c.z, 60).pan);
+      c.speed *= 0.7;
+    }
+  }
+  if (a) { a.x = c.x - Math.sin(c.yaw) * 0.55; a.z = c.z - Math.cos(c.yaw) * 0.55; a.y = c.y + 0.5; a.yaw = c.yaw; a.moving = Math.abs(c.speed) > 0.5; a.vy = 0; }
+  return r;
+}
+
+/** บอทขับรถไปวงถัดไป ลงเมื่อถึง โดนยิง หรือติด */
+function botDrive(a, dt) {
+  const c = a.car, z = G.zone;
+  const dest = z.next && z.next.r > 0 ? z.next : z;
+  const gx = dest.x - c.x, gz = dest.z - c.z, d = Math.hypot(gx, gz);
+  a.carT += dt;
+  const shot = a.hitBy && a.hitBy.alive && G.t - a.hitAt < 0.6;
+  if (d < Math.max(14, dest.r * 0.45) || shot || a.carT > 50 || a.carCrash > 5) {
+    if (Math.abs(c.speed) < 4 || a.carT > 50 || shot) { leaveCar(a); a.plan = null; return; }
+  }
+  let want = Math.atan2(gx, gz);
+  // น้ำข้างหน้า: หักเข้าหากลางเกาะ
+  const ahead = 7 + Math.abs(c.speed) * 0.5;
+  if (G.world.heightAt(c.x + Math.sin(c.yaw) * ahead, c.z + Math.cos(c.yaw) * ahead) < SHORE + 0.4) want = Math.atan2(-c.x, -c.z);
+  const diff = angDiff(want, c.yaw);
+  let steer = Math.max(-1, Math.min(1, -diff * 1.8));
+  let throttle = d < Math.max(14, dest.r * 0.45) ? -0.6 : Math.abs(diff) > 1.4 ? 0.45 : 1;
+  if (a.carRev > 0) { a.carRev -= dt; throttle = -1; steer = -steer; }
+  else if (Math.abs(c.speed) < 1.5 && throttle > 0) { if ((a.carStuck += dt) > 1.2) { a.carStuck = 0; a.carRev = 1.1; } }
+  else a.carStuck = 0;
+  driveCar(c, { throttle, steer }, dt);
 }
 
 const eye = (a) => v3(a.x, a.y + a.h - 0.3, a.z);
@@ -288,13 +403,14 @@ function hurt(b, dmg, by, how) {
 
 function kill(b, by, how) {
   if (!b.alive) return;
+  if (b.car) leaveCar(b);
   b.alive = false; b.deadAt = G.t;
   b.mesh.body.rotation.z = Math.PI / 2;
   b.mesh.body.position.y = 0.3;
   dropAround(b.x, b.z, dropsOf(b.kit));
   const aliveNow = G.actors.filter((a) => a.alive).length;
   if (by) by.kills++;
-  G.killLog.push({ t: G.t, by: by ? (how === "หมัด" ? (by.kit.weapon === "fist" ? "fist" : "fist-dry") : by.kit.weapon) : "zone" });
+  G.killLog.push({ t: G.t, by: by ? (how === "หมัด" ? (by.kit.weapon === "fist" ? "fist" : "fist-dry") : how === "ชนรถ" ? "car" : by.kit.weapon) : "zone" });
   hud.feed(by ? `${by.name} ล้ม ${b.name} (${how})` : `${b.name} ล้มนอกวง`, by === G.player || b === G.player);
   if (b === G.player) {
     G.deathRank = aliveNow + 1;
@@ -439,6 +555,21 @@ function updatePlayer(dt) {
     p.yaw = cam.yaw;
     return;
   }
+  if (p.car) {
+    const c = p.car;
+    if (look.dx || look.dy) G.lookAt = G.t;
+    driveCar(c, { throttle: input.mz, steer: input.mx }, dt);
+    // กล้องหมุนตามรถเอง ถ้าไม่ได้ลากหมุนกล้องสักพัก
+    if (G.t - G.lookAt > 1.2 && Math.abs(c.speed) > 1.5) {
+      cam.yaw += angDiff(c.yaw, cam.yaw) * Math.min(1, dt * 2.5);
+      cam.pitch += (-0.22 - cam.pitch) * Math.min(1, dt * 2);
+    }
+    if (G.carHint > 0) G.carHint -= dt;
+    for (const k of ["jump", "reload", "heal", "crouch", "aim", "swap", "slot0", "slot1"]) input.take(k);
+    G.near = null; G.nearCar = null; G.carFirst = false;
+    if (input.take("pickup") && p.car) leaveCar(p);
+    return;
+  }
   // บนพื้น: ท่าทาง (หมอบ/วิ่ง/เล็ง)
   p.yaw = cam.yaw; p.pitch = cam.pitch;
   if (input.take("crouch")) p.crouch = !p.crouch;
@@ -466,9 +597,16 @@ function updatePlayer(dt) {
   if (auto) doPickup(p, auto);
   const near = nearestLoot(p, 2.4, (it) => it.kind === "weapon" || it.kind === "vest");
   G.near = near;
+  const car = nearestCar(p);
+  G.nearCar = car;
+  // ขึ้นรถเมื่อรถใกล้กว่าของ (ปุ่มเดียวกัน)
+  G.carFirst = !!car && (!near || Math.hypot(car.x - p.x, car.z - p.z) - 1.2 < Math.hypot(near.x - p.x, near.z - p.z));
   if (input.take("pickup")) {
-    const it = near ?? nearestLoot(p, 2.4);
-    if (it) doPickup(p, it);
+    if (G.carFirst) enterCar(p, car);
+    else {
+      const it = near ?? nearestLoot(p, 2.4);
+      if (it) doPickup(p, it);
+    }
   }
   // ยิง
   if (input.fire) {
@@ -513,6 +651,7 @@ function updateBot(a, dt) {
     airMove(a, d > 2 ? dx / d : 0, d > 2 ? dz / d : 0, dt);
     return;
   }
+  if (a.car) { botDrive(a, dt); return; }
   // คิดทุก ~0.25 วินาที
   a.thinkAt -= dt;
   if (a.thinkAt <= 0 || !a.plan) {
@@ -524,6 +663,7 @@ function updateBot(a, dt) {
       if (d < 45) loot.push({ item: it, dist: d });
     }
     a.plan = decide(a, a.brain, { now: G.t, zone: G.zone, enemy, loot, heightAt: G.world.heightAt }, rand);
+    botWantCar(a, enemy);
     checkStuck(a, a.brain, G.t, a.plan.goto && !a.plan.look, rand);
     if (a.plan.swap) doSwap(a);
     a.crouch = a.plan.crouch;
@@ -561,6 +701,24 @@ function updateBot(a, dt) {
     const dir = spreadDir(norm(v3(c.x - o.x, c.y - o.y, c.z - o.z)), aimError(a.brain, dist, face.moving));
     if (Math.abs(angDiff(want, a.yaw)) < 0.25 && dist < engageRange(a.kit.weapon) + 5) tryFire(a, o, dir, o);
   }
+}
+
+/** บอทที่อยู่ไกลวงและมีปืนแล้ว จะเดินไปขึ้นรถที่จอดใกล้ๆ */
+function botWantCar(a, enemy) {
+  const plan = a.plan;
+  if (plan.mode === "fight" || (enemy && Math.hypot(enemy.x - a.x, enemy.z - a.z) < 40)) { a.carGoal = null; return; }
+  const z = G.zone, dest = z.next && z.next.r > 0 ? z.next : z;
+  const far = Math.hypot(dest.x - a.x, dest.z - a.z) - dest.r * 0.5;
+  if (!a.carGoal) {
+    if (a.kit.weapon === "fist" || far < 70 || G.t < (a.carCool ?? 0)) return;
+    const c = nearestCar(a, 35);
+    if (!c) return;
+    a.carGoal = c; a.carGoalAt = G.t;
+  }
+  const c = a.carGoal;
+  if (c.driver || G.t - a.carGoalAt > 15) { a.carGoal = null; a.carCool = G.t + 10; return; }
+  if (Math.hypot(c.x - a.x, c.z - a.z) < CAR_REACH + 1) { a.carGoal = null; enterCar(a, c); return; }
+  plan.goto = { x: c.x, z: c.z }; plan.run = true; plan.crouch = false; a.crouch = false; a.h = HEIGHT.stand;
 }
 
 function senseEnemy(a) {
@@ -618,7 +776,7 @@ function updateCamera(dt) {
     pivot = v3(p.x, p.y + p.h - 0.2, p.z);
     G.aimK += ((p.aiming && p.alive ? 1 : 0) - G.aimK) * Math.min(1, dt * 12);
     dist = p.phase === "ground" ? 3.6 - 1.3 * G.aimK : p.phase === "chute" ? 7 : 9;
-    if (p.phase === "ground") {
+    if (p.car) { pivot.y = p.car.y + 2.4; dist = 7.5; } else if (p.phase === "ground") {
       // เล็ง: กล้องเข้าใกล้และเลื่อนไปทางไหล่ขวา ไม่ให้ตัวบังเป้า
       const s = 0.6 + 0.4 * G.aimK; pivot.x += -Math.cos(cam.yaw) * s; pivot.z += Math.sin(cam.yaw) * s;
       pivot.y += 0.15 * G.aimK;
@@ -660,6 +818,7 @@ function step(dt) {
   for (const a of G.actors) if (a.alive) timers(a, dt);
   updatePlayer(dt);
   for (const a of G.actors) if (a.bot) updateBot(a, dt);
+  for (const c of G.cars) if (!c.driver && Math.abs(c.speed) > 0.05) driveCar(c, { throttle: 0, steer: 0 }, dt);
   // ศพหายไปหลัง 4 วินาที
   for (const a of G.actors) {
     if (!a.alive && a.mesh.root.visible && G.t - a.deadAt > 4 && a !== G.player) a.mesh.root.visible = false;
@@ -669,6 +828,10 @@ function step(dt) {
 function render(dt, now) {
   for (const a of G.actors) {
     if (a.mesh.root.visible) poseActor(a.mesh, a, now / 1000);
+  }
+  for (const c of G.cars) {
+    c.mesh.root.visible = Math.hypot(c.x - camera.position.x, c.z - camera.position.z) < QUALITY[qLevel].fog + 20;
+    if (c.mesh.root.visible) poseCar(c.mesh, c, dt);
   }
   // ของ: หมุน และซ่อนเมื่ออยู่ไกล
   G.lootTick -= dt;
@@ -711,6 +874,7 @@ function frame(now) {
   prevNow = now;
   applyQuality(wantQuality());
   planeHum(running && !G.over && G.player.phase === "plane");
+  carEngine(running && !paused && !G.over && G.player.car ? Math.min(1, Math.abs(G.player.car.speed) / CAR.max) : null);
   updateCamera(dt);
   render(dt, now);
   if (running) hud.update(dt);
@@ -781,6 +945,7 @@ const COACH = [
   { id: "loot", when: (p) => p.phase === "ground" && p.kit.weapon === "fist", text: T("หาของที่มีวงสีเหลือง = ปืน เดินไปใกล้แล้วแตะ \"เก็บ\"", "หาของที่มีวงสีเหลือง = ปืน เดินไปใกล้แล้วกด E") },
   { id: "fire", when: (p) => p.phase === "ground" && p.kit.weapon !== "fist", text: T("ได้ปืนแล้ว! กดปุ่ม \"ยิง\" ค้างแล้วลากเพื่อเล็ง · \"เล็ง\" = ซูม", "คลิกเพื่อยิง · คลิกขวาค้าง = ซูม · R = รีโหลด") },
   { id: "shots", when: () => G.heardShot, text: T("ลูกศรรอบเป้าบอกทิศเสียงปืน — \"หมอบ\" หลังลังหรือกำแพงหินเพื่อหลบ", "ลูกศรรอบเป้าบอกทิศเสียงปืน — กด C หมอบหลังลังหรือกำแพงหินเพื่อหลบ") },
+  { id: "car", when: (p) => p.phase === "ground" && !!G.nearCar && !p.car, text: T("รถบักกี้! แตะ \"ขึ้นรถ\" แล้วใช้จอยซ้ายขับ — ขับเร็วชนศัตรูได้ แต่เสียงดังและยิงไม่ได้ระหว่างขับ", "รถบักกี้! กด E ขึ้นรถ ใช้ WASD ขับ — ขับเร็วชนศัตรูได้ แต่เสียงดังและยิงไม่ได้ระหว่างขับ") },
   { id: "zone", when: () => G.zone.started, text: T("วงสีขาวบนแผนที่คือวงถัดไป ไปให้ทันก่อนวงสีฟ้าหด อยู่นอกวงจะเสียเลือด", "วงสีขาวบนแผนที่คือวงถัดไป ไปให้ทันก่อนวงสีฟ้าหด อยู่นอกวงจะเสียเลือด") },
   { id: "heal", when: (p) => p.phase === "ground" && p.hp < 70, text: T("เลือดลด: หลบแล้วแตะ \"พันแผล\" (ต้องมีผ้าพันแผล)", "เลือดลด: หลบแล้วกด H พันแผล (ต้องมีผ้าพันแผล)") },
   { id: "swap", when: (p) => !!p.kit.other, text: T("มีปืน 2 กระบอกแล้ว แตะ \"สลับปืน\" — ลูกซองดีระยะใกล้ ไรเฟิลดีระยะไกล", "มีปืน 2 กระบอกแล้ว กด Q หรือ 1/2 สลับ — ลูกซองดีระยะใกล้ ไรเฟิลดีระยะไกล") },
@@ -894,6 +1059,14 @@ const hud = (() => {
       ctx.beginPath(); ctx.moveTo(...toM(from.x, from.z)); ctx.lineTo(...toM(to.x, to.z)); ctx.stroke();
       ctx.setLineDash([]);
     }
+    // รถที่ว่าง
+    ctx.strokeStyle = "#222"; ctx.lineWidth = 1;
+    for (const c of G.cars) {
+      if (c.driver === G.player) continue;
+      const [cx, cz] = toM(c.x, c.z);
+      ctx.fillStyle = c.driver ? "#e8553d" : "#fff";
+      ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5); ctx.strokeRect(cx - 2.5, cz - 2.5, 5, 5);
+    }
     // ผู้เล่น (ลูกศร)
     const p = G.player, [px, pz] = toM(p.x, p.z);
     ctx.save(); ctx.translate(px, pz); ctx.rotate(-cam.yaw + Math.PI);
@@ -933,7 +1106,7 @@ const hud = (() => {
         set(`slot${i}`, el.slots[i], g ? `${i + 1} ${WEAPONS[g.weapon].short} ${g.on ? "" : `(${g.mag})`}` : `${i + 1} ว่าง`);
         el.slots[i].classList.toggle("on", !!g && g.on);
       });
-      set("stance", el.stance, p.crouch ? "หมอบ" : p.sprint ? "วิ่งเร็ว" : p.aiming ? "เล็ง" : "");
+      set("stance", el.stance, p.car ? `🚗 ${Math.round(Math.abs(p.car.speed) * 3.6)} กม./ชม.` : p.crouch ? "หมอบ" : p.sprint ? "วิ่งเร็ว" : p.aiming ? "เล็ง" : "");
       el.aimBtn.classList.toggle("on", p.aiming);
       el.crouchBtn.classList.toggle("on", p.crouch);
       el.swapBtn.hidden = !p.kit.other;
@@ -948,16 +1121,21 @@ const hud = (() => {
         if (p.phase === "plane") pr = touch ? "แตะปุ่ม \"กระโดด\" เพื่อกระโดดร่ม" : "กด Space เพื่อกระโดดร่ม (คลิกจอเพื่อหมุนกล้อง)";
         else if (p.phase === "fall") pr = touch ? "จอยซ้ายบังคับทิศ · แตะ \"กางร่ม\"" : "WASD บังคับทิศ · Space กางร่ม";
         else if (p.phase === "chute") pr = "เลือกจุดลงจอดใกล้บ้าน มีของให้เก็บ";
+        else if (p.car) pr = G.carHint > 0 ? (touch ? "จอยซ้าย: ดันขึ้น = เร่ง · ลง = ถอย · ซ้าย/ขวา = เลี้ยว" : "W เร่ง · S เบรก/ถอย · A/D เลี้ยว · [E] ลงรถ") : "";
+        else if (G.carFirst) pr = `${touch ? "" : "[E] "}ขึ้นรถ`;
         else if (G.near) {
           const into = G.near.kind === "weapon" && p.kit.weapon !== "fist" && p.kit.other ? ` (แทน${WEAPONS[p.kit.weapon].short}ในมือ)` : "";
           pr = `${touch ? "" : "[E] "}เก็บ ${lootLabel(G.near)}${into}`;
         }
       }
       set("prompt", el.prompt, pr);
-      el.prompt.classList.toggle("on", !!pr && !(touch && G.near && p.phase === "ground"));
+      el.prompt.classList.toggle("on", !!pr && !(touch && (G.near || G.nearCar) && p.phase === "ground" && !p.car));
       set("jump", el.jump, p.phase === "plane" ? "กระโดด" : p.phase === "fall" ? "กางร่ม" : "กระโดด");
-      el.pickup.hidden = !(G.near && p.phase === "ground");
-      if (G.near) set("pickupBtn", el.pickup, `เก็บ\n${G.near.kind === "weapon" ? WEAPONS[G.near.weapon].short : "เกราะ"}`);
+      el.pickup.hidden = !((G.near || G.carFirst || p.car) && p.phase === "ground" && p.alive);
+      if (p.car) set("pickupBtn", el.pickup, "ลงรถ");
+      else if (G.carFirst) set("pickupBtn", el.pickup, "ขึ้นรถ");
+      else if (G.near) set("pickupBtn", el.pickup, `เก็บ\n${G.near.kind === "weapon" ? WEAPONS[G.near.weapon].short : "เกราะ"}`);
+      document.body.classList.toggle("driving", !!p.car);
       set("fireBtn", el.fire, p.kit.weapon === "fist" ? "ต่อย" : "ยิง");
       document.body.classList.toggle("air", p.phase !== "ground");
       const out = z.started && p.alive && p.phase === "ground" && Math.hypot(p.x - z.x, p.z - z.z) > z.r;
@@ -1062,8 +1240,8 @@ $("#quitBtn").addEventListener("click", () => {
   goTitle();
 });
 $("#ctrlText").textContent = $("#pauseCtrl").textContent = mobile
-  ? "จอยซ้าย = เดิน (ดันสุด = วิ่งเร็ว) · ลากจอขวา = หมุนกล้อง · ปุ่มยิงลากเล็งได้ · ปุ่มเล็ง = ซูม · หมอบหลังลัง/กำแพงเพื่อหลบกระสุน"
-  : "WASD = เดิน · Shift = วิ่งเร็ว · C = หมอบ · เมาส์ = เล็ง · คลิก = ยิง · คลิกขวาค้าง = ซูม · Q/1/2 = สลับปืน · Space = กระโดด/กางร่ม · E = เก็บ · R = รีโหลด · H = พันแผล";
+  ? "จอยซ้าย = เดิน (ดันสุด = วิ่งเร็ว) · ลากจอขวา = หมุนกล้อง · ปุ่มยิงลากเล็งได้ · ปุ่มเล็ง = ซูม · หมอบหลังลัง/กำแพงเพื่อหลบกระสุน · ใกล้รถแตะ \"ขึ้นรถ\" แล้วใช้จอยซ้ายขับ"
+  : "WASD = เดิน · Shift = วิ่งเร็ว · C = หมอบ · เมาส์ = เล็ง · คลิก = ยิง · คลิกขวาค้าง = ซูม · Q/1/2 = สลับปืน · Space = กระโดด/กางร่ม · E = เก็บ/ขึ้น-ลงรถ · R = รีโหลด · H = พันแผล · ในรถ: W/S = เร่ง/ถอย, A/D = เลี้ยว";
 
 // ระดับความยากและเสียง (จำไว้ในเครื่อง)
 const dailyKind = { date: null, name: "" };

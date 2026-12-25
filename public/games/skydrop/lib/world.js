@@ -241,6 +241,29 @@ export function makeWorld(seed) {
     addCover(Math.cos(a) * d, Math.sin(a) * d, along ? long : 0.6, along ? 0.6 : long, 1.3, "wall");
   }
 
+  // รถบักกี้: ใกล้หมู่บ้าน + กลางทุ่งอีกเล็กน้อย บนที่ราบ (เลขสุ่มแยก ไม่กระทบของเดิม)
+  const rv = rng(seed * 577 + 3);
+  const vehicles = [];
+  const flatAround = (x, z) => { // พื้นรอบรถ 3.5 ม. ต่างกันไม่เกิน 0.9 ม.
+    const h = heightAt(x, z);
+    for (let i = 0; i < 8; i++) for (const r of [1.8, 3.5]) {
+      if (Math.abs(heightAt(x + Math.cos(i * 0.785) * r, z + Math.sin(i * 0.785) * r) - h) > r * 0.26) return false;
+    }
+    return true;
+  };
+  const carOk = (x, z) => heightAt(x, z) > 1.3 && slopeAt(heightAt, x, z) < 0.18 && flatAround(x, z) && clear(x, z, 3.2)
+    && covers.every((c) => Math.hypot(c.x - x, c.z - z) > 3.5)
+    && trees.every((t) => Math.hypot(t.x - x, t.z - z) > 3.2) && rocks.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + 2.6) && vehicles.every((v) => Math.hypot(v.x - x, v.z - z) > 25);
+  const spots = [...places.map((p) => ({ x: p.x, z: p.z, r0: 14, r1: 28 })), ...[0, 1, 2].map(() => ({ x: 0, z: 0, r0: 20, r1: ISLAND_R }))];
+  for (const sp of spots) {
+    for (let i = 0; i < 40; i++) {
+      const a = rv() * Math.PI * 2, d = sp.r0 + rv() * (sp.r1 - sp.r0);
+      const x = sp.x + Math.cos(a) * d, z = sp.z + Math.sin(a) * d;
+      if (carOk(x, z)) { vehicles.push({ x, z, yaw: rv() * Math.PI * 2, color: Math.floor(rv() * 4) }); break; }
+    }
+    if (vehicles.length >= 8) break;
+  }
+
   // เส้นทางเครื่องบิน: ผ่านใกล้กลางเกาะ
   const ang = r() * Math.PI * 2, off = (r() - 0.5) * 80;
   const dir = { x: Math.cos(ang), z: Math.sin(ang) }, nrm = { x: -dir.z, z: dir.x };
@@ -250,7 +273,7 @@ export function makeWorld(seed) {
     alt: 110, speed: 34,
   };
   const kind = { shape: shape.id, theme: theme.id, time: time.id, name: kindName };
-  return { seed, heightAt, houses, trees, rocks, loot, places, plane, covers, kind, theme, time };
+  return { seed, heightAt, houses, trees, rocks, loot, places, plane, covers, vehicles, kind, theme, time };
 }
 
 // ---------- ชนสิ่งกีดขวาง ----------

@@ -212,6 +212,13 @@ export function poseActor(m, a, t) {
   m.legL.position.z = m.legR.position.z = crouch ? 0.22 : 0;
   const armed = a.kit.weapon !== "fist";
   m.gun.visible = armed;
+  if (a.car) { // นั่งในรถ: งอขา มือจับพวงมาลัย
+    m.body.rotation.x = 0; m.body.position.y = 0;
+    m.legL.rotation.x = m.legR.rotation.x = -1.4; m.legL.position.z = m.legR.position.z = 0.25;
+    m.armL.rotation.set(-1.1, 0, 0.2); m.armR.rotation.set(-1.1, 0, -0.2);
+    m.gun.visible = false; m.chute.visible = false; m.shadow.visible = false;
+    return;
+  }
   if (a.phase === "fall") {
     m.body.rotation.x = 1.2; m.armL.rotation.set(0, 0, -2.2); m.armR.rotation.set(0, 0, 2.2);
   } else {
@@ -223,6 +230,52 @@ export function poseActor(m, a, t) {
   m.chute.visible = a.phase === "chute";
   m.shadow.visible = a.phase === "ground";
   m.shadow.position.y = 0.04;
+}
+
+// ---------- รถบักกี้ ----------
+export const CAR_COLORS = [0xe8553d, 0x2fb3a6, 0xf2c230, 0x8a5cd6];
+const carGeo = {
+  chassis: new THREE.BoxGeometry(1.9, 0.45, 3.3), nose: new THREE.BoxGeometry(1.7, 0.35, 0.9),
+  seat: new THREE.BoxGeometry(1.5, 0.5, 0.45), bar: new THREE.BoxGeometry(0.12, 1.45, 0.12), top: new THREE.BoxGeometry(1.7, 0.12, 0.12),
+  wheel: new THREE.CylinderGeometry(0.48, 0.48, 0.38, 10), hub: new THREE.CylinderGeometry(0.2, 0.2, 0.4, 6),
+  light: new THREE.BoxGeometry(0.32, 0.18, 0.06),
+};
+const carDark = lam(0x2b2b30), carHub = lam(0xbfbfbf), carLight = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
+
+/** รถบักกี้แนวการ์ตูน: root (ตำแหน่ง/ทิศ) > body (เอียงตามพื้น) > ล้อ */
+export function makeCarMesh(colorIdx) {
+  const root = new THREE.Group(), body = new THREE.Group();
+  root.add(body);
+  const paint = lam(CAR_COLORS[colorIdx % CAR_COLORS.length]);
+  const ch = new THREE.Mesh(carGeo.chassis, paint); ch.position.y = 0.72; body.add(ch);
+  const nose = new THREE.Mesh(carGeo.nose, paint); nose.position.set(0, 1.0, 1.15); nose.rotation.x = -0.25; body.add(nose);
+  const seat = new THREE.Mesh(carGeo.seat, carDark); seat.position.set(0, 1.0, -0.75); body.add(seat);
+  for (const x of [-0.8, 0.8]) for (const z of [-0.85, 0.25]) {
+    const b = new THREE.Mesh(carGeo.bar, carDark); b.position.set(x, 1.65, z); b.rotation.x = z > 0 ? -0.3 : 0; body.add(b);
+  }
+  for (const z of [-0.85, 0.1]) { const t = new THREE.Mesh(carGeo.top, carDark); t.position.set(0, 2.37, z); body.add(t); }
+  for (const x of [-0.55, 0.55]) { const l = new THREE.Mesh(carGeo.light, carLight); l.position.set(x, 0.8, 1.66); body.add(l); }
+  const wheels = [];
+  for (const x of [-1.02, 1.02]) for (const z of [-1.1, 1.1]) {
+    const w = new THREE.Group(); w.position.set(x, 0.48, z); w.rotation.order = "YXZ";
+    const tire = new THREE.Mesh(carGeo.wheel, carDark); tire.rotation.z = Math.PI / 2; w.add(tire);
+    const hub = new THREE.Mesh(carGeo.hub, carHub); hub.rotation.z = Math.PI / 2; w.add(hub);
+    body.add(w); wheels.push(w);
+  }
+  ch.castShadow = true;
+  return { root, body, wheels };
+}
+
+export function poseCar(m, v, dt) {
+  m.root.position.set(v.x, v.y, v.z);
+  m.root.rotation.y = v.yaw;
+  m.body.rotation.x += ((-(v.pitch || 0)) - m.body.rotation.x) * Math.min(1, dt * 8);
+  m.body.rotation.z += ((v.roll || 0) - m.body.rotation.z) * Math.min(1, dt * 8);
+  const spin = (v.speed || 0) * dt / 0.48;
+  m.wheels.forEach((w, i) => {
+    w.rotation.x += spin;
+    if (i % 2 === 1) w.rotation.y = -(v.steerVis || 0) * 0.45; // ล้อหน้า
+  });
 }
 
 // ---------- เครื่องบินและของที่เก็บได้ ----------
@@ -265,6 +318,7 @@ export function makeLootMesh(item) {
 
 // ของที่ใช้ร่วมกันทุกรอบ ห้ามทิ้ง
 const SHARED = new Set([...Object.values(geo), skin, pants, gunMat, packMat, shadowMat, ...Object.values(lootGeo), ...Object.values(lootMat), ringGeo, ...Object.values(ringMat), crossMat, nightGlass]);
+for (const g of [...Object.values(carGeo), carDark, carHub, carLight]) SHARED.add(g);
 
 /** คืนหน่วยความจำ GPU ของฉากรอบก่อน (ยกเว้นของที่ใช้ร่วมกัน) */
 export function disposeScene(scene) {

@@ -351,3 +351,52 @@ test("skydrop: ช่วงเวลาของวัน — มีครบ 4 
   assert.ok(w.kind.name.endsWith(w.time.name), "ชื่อเกาะบอกช่วงเวลา");
   for (const t of W.TIMES) assert.ok(t.sunPos[1] > 20, `${t.id}: แสงต้องมาจากด้านบน`);
 });
+
+// ---------- รถบักกี้ ----------
+test("skydrop: ทุกเกาะมีรถ วางบนบกที่ราบ ห่างกัน และไม่ทับบ้าน", async () => {
+  const W = await import("../../../public/games/skydrop/lib/world.js");
+  let total = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const w = W.makeWorld(seed);
+    assert.ok(w.vehicles.length >= 1, `seed ${seed} ไม่มีรถ`);
+    total += w.vehicles.length;
+    for (const v of w.vehicles) {
+      assert.ok(w.heightAt(v.x, v.z) > 1, "รถอยู่ในน้ำ");
+      for (const h of w.houses) assert.ok(Math.abs(v.x - h.x) > h.w / 2 + 2 || Math.abs(v.z - h.z) > h.d / 2 + 2, "รถทับบ้าน");
+      for (const o of w.vehicles) if (o !== v) assert.ok(Math.hypot(o.x - v.x, o.z - v.z) > 20);
+    }
+    assert.deepEqual(W.makeWorld(seed).vehicles, w.vehicles);
+  }
+  assert.ok(total / 60 >= 5);
+});
+
+test("skydrop: รถเร่ง เลี้ยว เบรก ถอย และไม่ลงน้ำ", async () => {
+  const W = await import("../../../public/games/skydrop/lib/world.js");
+  const V = await import("../../../public/games/skydrop/lib/vehicle.js");
+  const flat = { heightAt: (x, z) => (Math.hypot(x, z) < 100 ? 2 : -1) };
+  const cols = { near: () => [] };
+  const v = { x: 0, z: 0, yaw: 0, speed: 0 };
+  for (let i = 0; i < 120; i++) V.stepCar(v, { throttle: 1, steer: 0 }, 1 / 30, flat, cols);
+  assert.ok(v.speed > 14 && v.speed <= V.CAR.max + 1e-9, `speed ${v.speed}`);
+  assert.ok(v.z > 20 && Math.abs(v.x) < 1e-6, "ไปข้างหน้าทาง +z");
+  const yaw0 = v.yaw;
+  for (let i = 0; i < 15; i++) V.stepCar(v, { throttle: 1, steer: 1 }, 1 / 30, flat, cols);
+  assert.ok(v.yaw < yaw0, "เลี้ยวขวา = yaw ลด");
+  for (let i = 0; i < 60; i++) V.stepCar(v, { throttle: -1, steer: 0 }, 1 / 30, flat, cols);
+  assert.ok(v.speed < 0 && v.speed >= -V.CAR.rev, "เบรกแล้วถอยได้");
+  // ขับตรงไปทะเล: ต้องหยุดที่ชายฝั่ง
+  const s = { x: 0, z: 80, yaw: 0, speed: 0 };
+  for (let i = 0; i < 300; i++) V.stepCar(s, { throttle: 1, steer: 0 }, 1 / 30, flat, cols);
+  assert.ok(Math.hypot(s.x, s.z) < 100, "ไม่ลงน้ำ");
+  // ชนกำแพง: รายงานการชน
+  const wall = { near: () => [{ type: "box", x0: -5, x1: 5, z0: 10, z1: 12 }] };
+  const c = { x: 0, z: 0, yaw: 0, speed: 15 };
+  let crash = 0;
+  for (let i = 0; i < 30; i++) crash = Math.max(crash, V.stepCar(c, { throttle: 1, steer: 0 }, 1 / 30, flat, wall).crash);
+  assert.ok(crash > 8 && c.z < 10, `crash ${crash}`);
+  assert.ok(V.ramDamage(16) > V.ramDamage(6) && V.ramDamage(17) < 100, "ชนเต็มแรงไม่ตายทันทีจากเลือดเต็ม");
+  // จุดลงรถไม่อยู่ในน้ำ
+  const e = V.exitSpot({ x: 0, z: 0, yaw: 0 }, flat, cols);
+  assert.ok(Math.hypot(e.x, e.z) > 1.5);
+  void W;
+});
