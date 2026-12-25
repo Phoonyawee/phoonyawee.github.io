@@ -400,3 +400,62 @@ test("skydrop: รถเร่ง เลี้ยว เบรก ถอย แ�
   assert.ok(Math.hypot(e.x, e.z) > 1.5);
   void W;
 });
+
+// ---------- ภารกิจรายวัน ----------
+test("skydrop: ภารกิจรายวัน 3 อัน ระดับละ 1 คงที่ตามวัน และหมุนเวียนครบ", async () => {
+  const M = await import("../../../public/games/skydrop/lib/missions.js");
+  const seen = new Set();
+  let sameAsYesterday = 0, prev = null;
+  for (let i = 0; i < 120; i++) {
+    const d = new Date(Date.UTC(2026, 0, 1) + i * 864e5).toISOString().slice(0, 10);
+    const ms = M.missionsFor(d);
+    assert.deepEqual(ms.map((m) => m.tier), [0, 1, 2]);
+    assert.deepEqual(M.missionsFor(d).map((m) => m.id), ms.map((m) => m.id));
+    ms.forEach((m) => seen.add(m.id));
+    const key = ms.map((m) => m.id).join();
+    if (key === prev) sameAsYesterday++;
+    prev = key;
+  }
+  assert.equal(seen.size, M.MISSIONS.length, "ทุกภารกิจได้ออก");
+  assert.ok(sameAsYesterday < 5);
+  assert.equal(new Set(M.MISSIONS.map((m) => m.id)).size, M.MISSIONS.length);
+});
+
+test("skydrop: ความคืบหน้าภารกิจ สะสมหลายรอบ / ในรอบเดียว / ดาว / เปลี่ยนวัน", async () => {
+  const M = await import("../../../public/games/skydrop/lib/missions.js");
+  // หาวันที่มีภารกิจ kills3 (สะสม) และ alive240 (รอบเดียว)
+  let date = null;
+  for (let i = 0; i < 400 && !date; i++) {
+    const d = new Date(Date.UTC(2026, 0, 1) + i * 864e5).toISOString().slice(0, 10);
+    const ids = M.missionsFor(d).map((m) => m.id);
+    if (ids.includes("kills3") && ids.includes("alive240")) date = d;
+  }
+  assert.ok(date);
+  let st = M.freshState(null, date);
+  const t1 = { ...M.emptyTally(), kills: 2, alive: 200, rank: 8 };
+  const r1 = M.commitTally(st, t1);
+  st = r1.state;
+  const kills = M.MISSIONS.find((m) => m.id === "kills3"), alive = M.MISSIONS.find((m) => m.id === "alive240");
+  assert.equal(st.prog.kills3, 2);
+  assert.equal(st.prog.alive240, 200);
+  assert.ok(!st.done.includes("kills3"));
+  // รอบสอง: ระหว่างเล่นล้มเพิ่ม 1 → สำเร็จทันที, รอดสั้นกว่าเดิมไม่ลดค่า
+  const t2 = { ...M.emptyTally(), kills: 1, alive: 90 };
+  assert.equal(M.progressOf(kills, st, t2), 3);
+  assert.equal(M.progressOf(alive, st, t2), 200);
+  const live = M.checkMissions(st, t2);
+  assert.deepEqual(live.fresh.map((m) => m.id), ["kills3"]);
+  assert.equal(live.state.stars, 1);
+  // ไม่ได้ดาวซ้ำ
+  const end = M.commitTally(live.state, { ...t2, rank: 12 });
+  assert.equal(end.fresh.length, 0);
+  assert.equal(end.state.stars, 1);
+  assert.equal(M.progressText(alive, 200), "200/240 วิ");
+  // วันใหม่: เริ่มนับใหม่ ดาวยังอยู่
+  const next = M.freshState(end.state, "2099-01-01");
+  assert.deepEqual(next.done, []);
+  assert.deepEqual(next.prog, {});
+  assert.equal(next.stars, 1);
+  // เวลาจนรีเซ็ต: เที่ยงคืนไทย = 17:00 UTC
+  assert.equal(M.msToReset(new Date(Date.UTC(2026, 0, 1, 16, 0))), 3600e3);
+});

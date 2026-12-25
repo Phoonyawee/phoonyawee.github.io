@@ -226,3 +226,25 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
   .stat-grid b { font-size: 18px; }
 }
 #homeBtn { margin-top: 10px; }
+
+/* ภารกิจรายวัน */
+.menu .wide { grid-column: 1 / -1; }
+.menu .wide span { color: #ffd23f; font-weight: 700; }
+.missions { list-style: none; margin: 8px auto; padding: 0; max-width: 440px; text-align: left; display: grid; gap: 6px; }
+.missions li { background: rgba(255,255,255,.07); border-radius: 10px; padding: 7px 10px; display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; align-items: center; font-size: 14px; }
+.missions .tier { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #3d6b3a; }
+.missions .t1 .tier { background: #8a6a1f; }
+.missions .t2 .tier { background: #8f3434; }
+.missions .val { font-size: 12px; opacity: .85; white-space: nowrap; }
+.missions .bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+.missions .bar i { display: block; height: 100%; background: #ffd23f; }
+.missions li.done { background: rgba(80,170,90,.22); }
+.missions li.done .bar i { background: #6fd07a; }
+.missions li.fresh { outline: 2px solid #ffd23f; }
+.missions.compact { margin: 10px auto 4px; }
+.missions.compact li { font-size: 13px; padding: 5px 9px; }
+#missionPop { position: absolute; left: 50%; top: 64px; transform: translate(-50%, -8px); background: linear-gradient(90deg, #f2b632, #ffd23f); color: #2a2100; font-weight: 700; padding: 7px 16px; border-radius: 10px; opacity: 0; transition: opacity .25s, transform .25s; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+#missionPop.on { opacity: 1; transform: translate(-50%, 0); }
+.touch #missionPop { left: max(12px, env(safe-area-inset-left)); top: 96px; transform: translateX(-8px); white-space: normal; max-width: 30vw; font-size: 13px; line-height: 1.35; padding: 6px 10px; text-align: left; }
+.touch #missionPop.on { transform: none; }
+@media (max-height: 460px) { body:not(.touch) #missionPop { top: 52px; font-size: 13px; } .missions li { font-size: 13px; padding: 5px 9px; } }

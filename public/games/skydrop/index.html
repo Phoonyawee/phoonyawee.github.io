@@ -54,6 +54,7 @@
     </div>
     <div id="toast" role="status"></div>
     <div id="coach" role="status"><b>เคล็ดลับ</b><span></span></div>
+    <div id="missionPop" role="status"></div>
     <div id="flash"></div>
   </div>
 
@@ -83,6 +84,7 @@
         <nav class="menu" aria-label="เมนูหลัก">
           <button id="startBtn" class="primary"><span id="startLabel">เริ่มเล่น</span><small id="startNote">เกาะสุ่ม ใหม่ทุกรอบ</small></button>
           <button id="dailyBtn" class="primary alt"><span id="dailyLabel">เกาะประจำวัน</span><small id="dailyNote"></small></button>
+          <button class="item wide" data-go="missions">🎯 ภารกิจวันนี้ <span id="missionCount"></span></button>
           <button class="item" data-go="how">📖 วิธีเล่น</button>
           <button class="item" data-go="settings">⚙ ตั้งค่า</button>
           <button class="item" data-go="stats">🏆 สถิติ</button>
@@ -125,6 +127,13 @@
         <button class="item back-btn" data-go="main">← กลับเมนู</button>
       </div>
 
+      <div class="view" data-view="missions" hidden>
+        <h2>ภารกิจวันนี้</h2>
+        <ul class="missions" id="missionList"></ul>
+        <p class="mini" id="missionInfo"></p>
+        <button class="item back-btn" data-go="main">← กลับเมนู</button>
+      </div>
+
       <div class="view" data-view="stats" hidden>
         <h2>สถิติของคุณ</h2>
         <div class="stat-grid" id="statGrid"></div>
@@ -150,6 +159,7 @@
         <button id="shareBtn" class="primary share">แชร์ผล</button>
       </div>
       <button id="homeBtn" class="item">☰ เมนูหลัก</button>
+      <ul class="missions compact" id="endMissions" aria-label="ภารกิจวันนี้"></ul>
       <p class="share-msg" id="shareMsg" aria-live="polite"></p>
       <a class="back" href="/#products">← กลับหน้าพอร์ต</a>
     </div>
@@ -163,12 +173,17 @@
           <button id="resumeBtn" class="primary">เล่นต่อ</button>
           <button class="item" data-pgo="settings">⚙ ตั้งค่า</button>
           <button class="item" data-pgo="how">📖 วิธีเล่น</button>
+          <button class="item wide" data-pgo="missions">🎯 ภารกิจวันนี้ <span id="pMissionCount"></span></button>
           <button class="item danger" id="quitBtn">ออกไปเมนูหลัก</button>
         </nav>
         <p class="mini" id="pauseInfo"></p>
       </div>
       <div class="view" data-pview="settings" hidden>
         <div id="pauseSettings"></div>
+        <button class="item back-btn" data-pgo="main">← กลับ</button>
+      </div>
+      <div class="view" data-pview="missions" hidden>
+        <ul class="missions" id="pauseMissions"></ul>
         <button class="item back-btn" data-pgo="main">← กลับ</button>
       </div>
       <div class="view" data-pview="how" hidden>

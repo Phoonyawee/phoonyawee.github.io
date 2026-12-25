@@ -9,6 +9,7 @@ import {
 import { newBrain, chooseDrop, decide, checkStuck, aimError, engageRange, skillFor, DIFFICULTY } from "./lib/bots.js";
 import { initSound, setSound, gunshot, sfx, planeHum, carEngine } from "./src/sound.js";
 import { CAR, stepCar, exitSpot, ramDamage } from "./lib/vehicle.js";
+import { missionsFor, freshState, progressOf, checkMissions, commitTally, progressText, emptyTally, msToReset, STARS, TIER_NAME } from "./lib/missions.js";
 import { bangkokDate, dailySeed, parseIsland, recordMatch, emptyStats, shareText, QUALITY, createAutoQuality } from "./lib/meta.js";
 import { buildScene, makeActorMesh, poseActor, makePlane, makeLootMesh, disposeScene, SHIRTS, makeCarMesh, poseCar } from "./src/scene.js";
 import { createInput } from "./src/input.js";
@@ -35,6 +36,7 @@ const settings = {
   quality: ["auto", "0", "1", "2"].includes(store.quality) ? store.quality : "auto",
   vibrate: store.vibrate !== false, coach: Array.isArray(store.coach) ? store.coach : [],
   stats: { ...emptyStats(), ...(store.stats ?? {}) },
+  missions: store.missions ?? null,
 };
 const saveSettings = () => { try { localStorage.setItem("skydrop", JSON.stringify(settings)); } catch { /* ไม่มีที่เก็บ */ } };
 setSound(settings.sound);
@@ -289,6 +291,7 @@ function driveCar(c, ctl, dt) {
       c.speed *= 0.7;
     }
   }
+  if (a === G.player && G.tally) G.tally.drive += Math.abs(c.speed) * dt;
   if (a) { a.x = c.x - Math.sin(c.yaw) * 0.55; a.z = c.z - Math.cos(c.yaw) * 0.55; a.y = c.y + 0.5; a.yaw = c.yaw; a.moving = Math.abs(c.speed) > 0.5; a.vy = 0; }
   return r;
 }
@@ -367,7 +370,7 @@ function shoot(a, origin, dir, muzzle) {
       }
     }
   }
-  if (a === G.player && hits) hud.hitMark(head, killed);
+  if (a === G.player && hits) { hud.hitMark(head, killed); if (head && G.tally) G.tally.head++; }
 }
 
 function punch(a) {
@@ -410,6 +413,10 @@ function kill(b, by, how) {
   dropAround(b.x, b.z, dropsOf(b.kit));
   const aliveNow = G.actors.filter((a) => a.alive).length;
   if (by) by.kills++;
+  if (by === G.player && G.tally) {
+    const k = how === "หมัด" ? "fist" : how === "ชนรถ" ? "car" : by.kit.weapon;
+    G.tally.kills++; G.tally.by[k] = (G.tally.by[k] || 0) + 1;
+  }
   G.killLog.push({ t: G.t, by: by ? (how === "หมัด" ? (by.kit.weapon === "fist" ? "fist" : "fist-dry") : how === "ชนรถ" ? "car" : by.kit.weapon) : "zone" });
   hud.feed(by ? `${by.name} ล้ม ${b.name} (${how})` : `${b.name} ล้มนอกวง`, by === G.player || b === G.player);
   if (b === G.player) {
@@ -496,7 +503,7 @@ function timers(a, dt) {
     a.healT -= dt;
     if (a.healT <= 0) {
       a.healing = false; a.hp = Math.min(BANDAGE.max, a.hp + BANDAGE.heal); a.kit.bandages--;
-      if (a === G.player) sfx("heal");
+      if (a === G.player) { sfx("heal"); if (G.tally) G.tally.heal++; }
     }
   }
 }
@@ -514,7 +521,7 @@ function doPickup(a, it) {
   }
   removeLoot(it);
   if (res.drop) dropAround(a.x, a.z, [res.drop]);
-  if (a === G.player) { hud.toast(`เก็บ ${lootLabel(it)}`); sfx("pickup"); }
+  if (a === G.player) { hud.toast(`เก็บ ${lootLabel(it)}`); sfx("pickup"); if (it.kind === "weapon" && G.tally) G.tally.guns++; }
   return true;
 }
 
@@ -820,6 +827,10 @@ function step(dt) {
   updatePlayer(dt);
   for (const a of G.actors) if (a.bot) updateBot(a, dt);
   for (const c of G.cars) if (!c.driver && Math.abs(c.speed) > 0.05) driveCar(c, { throttle: 0, steer: 0 }, dt);
+  if (G.tally && G.player.alive) {
+    G.tally.alive = G.t;
+    if ((G.missionT -= dt) <= 0) { G.missionT = 0.5; missionTick(); }
+  }
   // ศพหายไปหลัง 4 วินาที
   for (const a of G.actors) {
     if (!a.alive && a.mesh.root.visible && G.t - a.deadAt > 4 && a !== G.player) a.mesh.root.visible = false;
@@ -893,6 +904,12 @@ function endMatch(win) {
     sfx(win ? "win" : "lose");
     if (win) vib([80, 50, 80, 50, 150]);
     const result = { rank: G.deathRank, kills: p.kills, time: G.t, win, daily: G.mode.daily };
+    // ภารกิจ: บวกผลรอบนี้ (รวมอันดับตอนจบ)
+    G.tally.rank = G.deathRank;
+    const mr = commitTally(mState(), G.tally);
+    settings.missions = mr.state;
+    for (const m of mr.fresh) G.freshMissions.push(m.id);
+    renderMissions($("#endMissions"), null, G.freshMissions);
     const rec = recordMatch(settings.stats, result);
     settings.stats = rec.stats; saveSettings();
     G.result = { ...result, of: N_BOTS + 1, seed: G.seed, diff: DIFFICULTY[settings.diff].name };
@@ -920,6 +937,7 @@ function start(mode) {
   const seed = mode?.seed ?? (fixed > 0 ? Math.floor(fixed) : 1 + Math.floor(Math.random() * 99999));
   newMatch(seed);
   G.mode = { seed, daily: mode?.daily ?? null };
+  G.tally = emptyTally(); G.tally.daily = !!G.mode.daily; G.missionT = 0; G.freshMissions = [];
   menuOpen = false; $("#pause").hidden = true;
   autoQ = createAutoQuality(autoStart);
   cam.yaw = G.player.yaw; cam.pitch = -0.25;
@@ -1228,7 +1246,8 @@ function goTitle() {
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   $("#pause").hidden = true; $("#end").hidden = true; $("#hud").hidden = true; $("#title").hidden = false;
   $("#coach").classList.remove("on");
-  document.body.classList.remove("playing", "scoped", "air");
+  document.body.classList.remove("playing", "scoped", "air", "driving");
+  $("#missionPop").classList.remove("on");
   G.zoneWall.visible = false;
   showTitleView("main");
 }
@@ -1246,6 +1265,47 @@ $("#ctrlText").textContent = $("#pauseCtrl").textContent = mobile
 
 // ระดับความยากและเสียง (จำไว้ในเครื่อง)
 const dailyKind = { date: null, name: "" };
+// ---------- ภารกิจรายวัน ----------
+/** สถานะภารกิจของวันนี้ (เปลี่ยนวันแล้วเริ่มใหม่ ดาวสะสมยังอยู่) */
+function mState() {
+  const d = today();
+  if (!settings.missions || settings.missions.date !== d) settings.missions = freshState(settings.missions, d);
+  return settings.missions;
+}
+/** ระหว่างเล่น: ภารกิจสำเร็จเมื่อไรก็แจ้งทันที */
+function missionTick() {
+  const r = checkMissions(mState(), G.tally);
+  if (!r.fresh.length) return;
+  settings.missions = r.state; saveSettings();
+  for (const m of r.fresh) G.freshMissions.push(m.id);
+  const m = r.fresh[0];
+  const pop = $("#missionPop");
+  pop.textContent = `🎯 ภารกิจสำเร็จ! ${m.text} +${STARS[m.tier]}⭐`;
+  pop.classList.add("on");
+  clearTimeout(missionTick.t);
+  missionTick.t = setTimeout(() => pop.classList.remove("on"), 3500);
+  sfx("kill"); vib([30, 40, 30]);
+}
+/** วาดรายการภารกิจ (tally = ผลรอบที่กำลังเล่น ถ้ามี) */
+function renderMissions(list, tally, fresh = []) {
+  const st = mState();
+  list.replaceChildren(...missionsFor(st.date).map((m) => {
+    const v = st.done.includes(m.id) ? m.goal : progressOf(m, st, tally);
+    const li = document.createElement("li");
+    li.className = `t${m.tier}${st.done.includes(m.id) ? " done" : ""}${fresh.includes(m.id) ? " fresh" : ""}`;
+    li.innerHTML = '<span class="tier"></span><span class="txt"></span><span class="val"></span><span class="bar"><i></i></span>';
+    li.children[0].textContent = `${TIER_NAME[m.tier]} ${STARS[m.tier]}⭐`;
+    li.children[1].textContent = m.text;
+    li.children[2].textContent = st.done.includes(m.id) ? "✓ สำเร็จ" : progressText(m, v);
+    li.children[3].firstChild.style.width = `${(v / m.goal) * 100}%`;
+    return li;
+  }));
+}
+function missionSummary() {
+  const st = mState();
+  return `${st.done.length}/3 สำเร็จ · ⭐ ${st.stars}`;
+}
+
 function renderSettings() {
   for (const b of document.querySelectorAll("[data-diff]")) b.classList.toggle("on", b.dataset.diff === settings.diff);
   for (const b of document.querySelectorAll("[data-q]")) b.classList.toggle("on", b.dataset.q === settings.quality);
@@ -1261,6 +1321,11 @@ function renderSettings() {
   $("#statGrid").replaceChildren(...cells.map(([v, k]) => { const el = document.createElement("div"); el.innerHTML = "<b></b><span></span>"; el.firstChild.textContent = v; el.lastChild.textContent = k; return el; }));
   if (dailyKind.date !== d) { dailyKind.date = d; dailyKind.name = makeTerrain(dailySeed(d)).name; }
   $("#dailyNote").textContent = best ? `${dailyKind.name} · วันนี้ทำได้ดีสุด #${best.rank}` : dailyKind.name;
+  $("#missionCount").textContent = $("#pMissionCount").textContent = missionSummary();
+  renderMissions($("#missionList"), null);
+  if (G && running) renderMissions($("#pauseMissions"), G.over ? null : G.tally);
+  const left = msToReset(), h = Math.floor(left / 3600e3), mi = Math.floor((left % 3600e3) / 60e3);
+  $("#missionInfo").textContent = `ดาวสะสม ⭐ ${mState().stars} · ภารกิจใหม่ในอีก ${h} ชม. ${mi} นาที (เที่ยงคืนเวลาไทย) · ทุกคนได้ภารกิจเดียวกัน`;
 }
 for (const b of document.querySelectorAll("[data-q]")) {
   b.addEventListener("click", () => { settings.quality = b.dataset.q; saveSettings(); renderSettings(); });
