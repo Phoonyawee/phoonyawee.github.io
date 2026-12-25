@@ -5,7 +5,7 @@ import { moveCircle, slopeAt } from "./world.js";
 export const CAR = {
   max: 17, // ม./วินาที (~61 กม./ชม.) — วิ่งเร็วได้ 7.4
   rev: 6, accel: 9, brake: 18, coast: 2.2,
-  steer: 1.9, // เรเดียน/วินาที ที่ความเร็วพอ
+  steer: 1.45, // เรเดียน/วินาที ที่ความเร็วพอ
   radius: 1.2, // ขนาดตอนชน
   ramMin: 5, // ชนคนได้เมื่อเร็วกว่านี้
 };

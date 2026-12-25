@@ -558,7 +558,8 @@ function updatePlayer(dt) {
   if (p.car) {
     const c = p.car;
     if (look.dx || look.dy) G.lookAt = G.t;
-    driveCar(c, { throttle: input.mz, steer: input.mx }, dt);
+    // เลี้ยวนุ่มขึ้นตอนดันจอยนิดเดียว (เลี้ยวเต็มเมื่อดันสุด)
+    driveCar(c, { throttle: input.mz, steer: Math.sign(input.mx) * Math.abs(input.mx) ** 1.6 }, dt);
     // กล้องหมุนตามรถเอง ถ้าไม่ได้ลากหมุนกล้องสักพัก
     if (G.t - G.lookAt > 1.2 && Math.abs(c.speed) > 1.5) {
       cam.yaw += angDiff(c.yaw, cam.yaw) * Math.min(1, dt * 2.5);
