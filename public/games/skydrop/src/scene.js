@@ -175,7 +175,71 @@ const skin = lam(0xf1c7a1), pants = lam(0x3c4a5c), gunMat = lam(0x2b2b2b), packM
 const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false });
 export const SHIRTS = [0xe4572e, 0x2e86ab, 0xf3a712, 0x29bf12, 0x9b5de5, 0xf15bb5, 0x00bbf9, 0xff6f59, 0x5c80bc, 0xa1c181];
 
-export function makeActorMesh(color, isPlayer) {
+// ---------- ของตกแต่ง: หมวก และลายร่ม ----------
+const hatGeo = {
+  dome: new THREE.SphereGeometry(0.215, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+  capBrim: new THREE.BoxGeometry(0.34, 0.03, 0.22),
+  beanie: new THREE.CylinderGeometry(0.19, 0.205, 0.17, 12),
+  pom: new THREE.SphereGeometry(0.065, 8, 6),
+  strawBrim: new THREE.CylinderGeometry(0.4, 0.4, 0.03, 16),
+  strawTop: new THREE.CylinderGeometry(0.17, 0.2, 0.15, 12),
+  band: new THREE.CylinderGeometry(0.205, 0.205, 0.04, 12),
+  bandana: new THREE.BoxGeometry(0.41, 0.12, 0.41),
+  knot: new THREE.BoxGeometry(0.1, 0.08, 0.12),
+  goggles: new THREE.BoxGeometry(0.32, 0.08, 0.06),
+  party: new THREE.ConeGeometry(0.13, 0.36, 12),
+  crownRing: new THREE.CylinderGeometry(0.2, 0.2, 0.12, 12, 1, true),
+  spike: new THREE.ConeGeometry(0.05, 0.12, 4),
+};
+const hatMat = {
+  red: lam(0xd8343b), white: lam(0xf4f4f4), teal: lam(0x2fa7a0), straw: lam(0xe3c27d), brown: lam(0x8a5a33),
+  dark: lam(0x3a2a20), glass: lam(0x7fd3ea), pink: lam(0xf15bb5), yellow: lam(0xffe066),
+  gold: lam(0xffc93c, { side: THREE.DoubleSide }),
+};
+/** หมวกวางบนหัว (หัวกว้าง 0.38 ยอดหัวอยู่ที่ y = 0.19 ของหัว) */
+export function makeHat(id) {
+  if (!id || id === "none") return null;
+  const g = new THREE.Group();
+  const add = (geom, mat, x, y, z) => { const m = new THREE.Mesh(geom, mat); m.position.set(x, y, z); g.add(m); return m; };
+  switch (id) {
+    case "cap": add(hatGeo.dome, hatMat.red, 0, 0.17, 0); add(hatGeo.capBrim, hatMat.red, 0, 0.19, 0.24); break;
+    case "beanie": add(hatGeo.beanie, hatMat.teal, 0, 0.24, 0); add(hatGeo.pom, hatMat.white, 0, 0.36, 0); break;
+    case "straw": add(hatGeo.strawBrim, hatMat.straw, 0, 0.2, 0); add(hatGeo.strawTop, hatMat.straw, 0, 0.29, 0); add(hatGeo.band, hatMat.red, 0, 0.24, 0); break;
+    case "bandana": add(hatGeo.bandana, hatMat.red, 0, 0.14, 0); add(hatGeo.knot, hatMat.red, 0, 0.12, -0.24); break;
+    case "pilot": add(hatGeo.dome, hatMat.brown, 0, 0.15, 0).scale.set(1.08, 1, 1.08); add(hatGeo.goggles, hatMat.glass, 0, 0.21, 0.19); break;
+    case "party": add(hatGeo.party, hatMat.pink, 0, 0.37, 0).rotation.z = 0.15; add(hatGeo.pom, hatMat.yellow, -0.03, 0.56, 0); break;
+    case "crown":
+      add(hatGeo.crownRing, hatMat.gold, 0, 0.25, 0);
+      for (let i = 0; i < 6; i++) add(hatGeo.spike, hatMat.gold, Math.sin(i * 1.047) * 0.19, 0.36, Math.cos(i * 1.047) * 0.19);
+      break;
+    default: return null;
+  }
+  return g;
+}
+
+/** ลายร่ม: สร้างภาพจาก canvas ครั้งเดียวแล้วใช้ร่วมกัน (u = รอบร่ม → ลายเป็นกลีบ) */
+const chuteMats = {};
+function chuteMat(id) {
+  if (chuteMats[id]) return chuteMats[id];
+  const c = document.createElement("canvas"); c.width = 256; c.height = 64;
+  const x = c.getContext("2d");
+  const cols = (list) => list.forEach((col, i) => { x.fillStyle = col; x.fillRect((i * 256) / list.length, 0, 256 / list.length + 1, 64); });
+  if (id === "stripe") cols(Array.from({ length: 12 }, (_, i) => (i % 2 ? "#f4f4f4" : "#e0393e")));
+  else if (id === "rainbow") cols(["#e84a4a", "#f39a2f", "#f5d83a", "#5cc45a", "#3d8fe0", "#8f5ad8", "#e84a4a", "#f39a2f", "#f5d83a", "#5cc45a", "#3d8fe0", "#8f5ad8"]);
+  else if (id === "check") { for (let i = 0; i < 16; i++) for (let j = 0; j < 4; j++) { x.fillStyle = (i + j) % 2 ? "#2f6fdb" : "#f4f4f4"; x.fillRect(i * 16, j * 16, 16, 16); } }
+  else if (id === "stars") {
+    x.fillStyle = "#243b7a"; x.fillRect(0, 0, 256, 64);
+    x.fillStyle = "#ffd23f"; x.font = "20px sans-serif"; x.textAlign = "center"; x.textBaseline = "middle";
+    for (let i = 0; i < 8; i++) { x.fillText("★", i * 32 + 16, 18 + (i % 2) * 24); }
+  } else if (id === "gold") { cols(Array.from({ length: 12 }, (_, i) => (i % 2 ? "#ffd75e" : "#e8a923"))); }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  chuteMats[id] = lam(0xffffff, { side: THREE.DoubleSide, map: tex });
+  SHARED.add(chuteMats[id]);
+  return chuteMats[id];
+}
+
+export function makeActorMesh(color, isPlayer, look = {}) {
   const root = new THREE.Group();
   const body = new THREE.Group(); // หมุนตาม yaw
   root.add(body);
@@ -194,9 +258,11 @@ export function makeActorMesh(color, isPlayer) {
   }
   const gun = new THREE.Mesh(geo.gun, gunMat); gun.position.set(0, -0.6, 0.3); armR.add(gun);
   const shadow = new THREE.Mesh(geo.shadow, shadowMat); shadow.rotation.x = -Math.PI / 2; root.add(shadow);
-  const chute = new THREE.Mesh(geo.chute, lam(color, { side: THREE.DoubleSide }));
+  const chute = new THREE.Mesh(geo.chute, look.chute && look.chute !== "match" ? chuteMat(look.chute) : lam(color, { side: THREE.DoubleSide }));
   chute.position.y = 5; chute.visible = false; root.add(chute);
   if (isPlayer) head.material = lam(0xf5cfa8);
+  const hat = makeHat(look.hat);
+  if (hat) head.add(hat);
   return { root, body, legL, legR, armL, armR, gun, shadow, chute, head };
 }
 
@@ -318,7 +384,7 @@ export function makeLootMesh(item) {
 
 // ของที่ใช้ร่วมกันทุกรอบ ห้ามทิ้ง
 const SHARED = new Set([...Object.values(geo), skin, pants, gunMat, packMat, shadowMat, ...Object.values(lootGeo), ...Object.values(lootMat), ringGeo, ...Object.values(ringMat), crossMat, nightGlass]);
-for (const g of [...Object.values(carGeo), carDark, carHub, carLight]) SHARED.add(g);
+for (const g of [...Object.values(carGeo), carDark, carHub, carLight, ...Object.values(hatGeo), ...Object.values(hatMat)]) SHARED.add(g);
 
 /** คืนหน่วยความจำ GPU ของฉากรอบก่อน (ยกเว้นของที่ใช้ร่วมกัน) */
 export function disposeScene(scene) {

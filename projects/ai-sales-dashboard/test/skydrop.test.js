@@ -459,3 +459,25 @@ test("skydrop: ความคืบหน้าภารกิจ สะสม�
   // เวลาจนรีเซ็ต: เที่ยงคืนไทย = 17:00 UTC
   assert.equal(M.msToReset(new Date(Date.UTC(2026, 0, 1, 16, 0))), 3600e3);
 });
+
+// ---------- ตกแต่งตัวละคร ----------
+test("skydrop: ของตกแต่ง ปลดล็อกตามดาว ค่าเสีย/ยังไม่ปลดล็อกกลับเป็นค่าเริ่มต้น", async () => {
+  const C = await import("../../../public/games/skydrop/lib/cosmetics.js");
+  for (const k of C.LOOK_KINDS) {
+    const ids = C.LOOKS[k].map((o) => o.id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(C.findLook(k, C.DEFAULT_LOOK[k]).stars === 0, "ค่าเริ่มต้นต้องฟรี");
+    assert.ok(C.LOOKS[k].filter((o) => o.stars === 0).length >= 1);
+  }
+  assert.deepEqual(C.sanitizeLook(null, 0), C.DEFAULT_LOOK);
+  assert.deepEqual(C.sanitizeLook({ shirt: "black", hat: "crown", chute: "zzz" }, 0), C.DEFAULT_LOOK);
+  assert.deepEqual(C.sanitizeLook({ shirt: "coral", hat: "cap", chute: "stripe" }, 5), { shirt: "coral", hat: "cap", chute: "stripe" });
+  assert.deepEqual(C.newUnlocks(1, 4).map((u) => u.id), ["cap", "coral", "stripe"]);
+  assert.equal(C.newUnlocks(4, 4).length, 0);
+  assert.equal(C.nextUnlock(0).id, "cap");
+  assert.equal(C.nextUnlock(999), null);
+  let r = 0; const rand = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+  const hats = new Set();
+  for (let i = 0; i < 200; i++) { const l = C.botLook(rand); hats.add(l.hat); assert.notEqual(l.hat, "crown"); }
+  assert.ok(hats.has("none") && hats.size >= 4, "บอทใส่หมวกหลากหลาย");
+});

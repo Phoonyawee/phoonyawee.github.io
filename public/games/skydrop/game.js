@@ -9,6 +9,7 @@ import {
 import { newBrain, chooseDrop, decide, checkStuck, aimError, engageRange, skillFor, DIFFICULTY } from "./lib/bots.js";
 import { initSound, setSound, gunshot, sfx, planeHum, carEngine } from "./src/sound.js";
 import { CAR, stepCar, exitSpot, ramDamage } from "./lib/vehicle.js";
+import { LOOKS, LOOK_KINDS, KIND_NAME, findLook, isUnlocked, sanitizeLook, newUnlocks, nextUnlock, botLook } from "./lib/cosmetics.js";
 import { missionsFor, freshState, progressOf, checkMissions, commitTally, progressText, emptyTally, msToReset, STARS, TIER_NAME } from "./lib/missions.js";
 import { bangkokDate, dailySeed, parseIsland, recordMatch, emptyStats, shareText, QUALITY, createAutoQuality } from "./lib/meta.js";
 import { buildScene, makeActorMesh, poseActor, makePlane, makeLootMesh, disposeScene, SHIRTS, makeCarMesh, poseCar } from "./src/scene.js";
@@ -37,6 +38,7 @@ const settings = {
   vibrate: store.vibrate !== false, coach: Array.isArray(store.coach) ? store.coach : [],
   stats: { ...emptyStats(), ...(store.stats ?? {}) },
   missions: store.missions ?? null,
+  look: store.look ?? null,
 };
 const saveSettings = () => { try { localStorage.setItem("skydrop", JSON.stringify(settings)); } catch { /* ไม่มีที่เก็บ */ } };
 setSound(settings.sound);
@@ -90,13 +92,14 @@ function newMatch(seed) {
   const names = botNames(seed, N_BOTS);
   const actors = [];
   const mk = (i, bot) => {
-    const color = bot ? SHIRTS[(i + 1) % SHIRTS.length] : 0xffd23f;
+    const look = bot ? botLook(rand) : myLook();
+    const color = bot ? SHIRTS[(i + 1) % SHIRTS.length] : findLook("shirt", look.shirt).color;
     const a = {
       id: i, bot, name: bot ? names[i - 1] : "คุณ", x: from.x, y: world.plane.alt, z: from.z, vy: 0,
       yaw: plane.rotation.y, pitch: 0, phase: "plane", hp: MAX_HP, kit: newKit(), alive: true, kills: 0,
       fireT: 0, reloadT: 0, healT: 0, healing: false, moving: false, punchT: 0, hitBy: null, hitAt: -9, deadAt: 0,
       crouch: false, sprint: false, aiming: false, h: HEIGHT.stand, slot: 0, sndT: 0,
-      mesh: makeActorMesh(color, !bot),
+      mesh: makeActorMesh(color, !bot, look),
     };
     if (bot) {
       a.brain = newBrain(rand, skillFor(i - 1, N_BOTS, settings.diff), settings.diff);
@@ -907,6 +910,7 @@ function endMatch(win) {
     // ภารกิจ: บวกผลรอบนี้ (รวมอันดับตอนจบ)
     G.tally.rank = G.deathRank;
     const mr = commitTally(mState(), G.tally);
+    const unlocked = newUnlocks(G.starsAtStart, mr.state.stars);
     settings.missions = mr.state;
     for (const m of mr.fresh) G.freshMissions.push(m.id);
     renderMissions($("#endMissions"), null, G.freshMissions);
@@ -914,7 +918,7 @@ function endMatch(win) {
     settings.stats = rec.stats; saveSettings();
     G.result = { ...result, of: N_BOTS + 1, seed: G.seed, diff: DIFFICULTY[settings.diff].name };
     const NEWS = { rank: "อันดับดีที่สุดใหม่!", kills: "ล้มคู่แข่งมากที่สุดใหม่!", daily: "ทำได้ดีขึ้นในเกาะประจำวัน!" };
-    $("#endNews").textContent = rec.news.map((n) => NEWS[n]).join(" · ");
+    $("#endNews").textContent = [...rec.news.map((n) => NEWS[n]), ...(unlocked.length ? [`👕 ปลดล็อกใหม่: ${unlocked.map((u) => `${u.name} (${KIND_NAME[u.kind]})`).join(", ")} (ใส่ได้ที่เมนู "ตัวละคร")`] : [])].join(" · ");
     $("#endWhere").textContent = `${G.mode.daily ? `เกาะประจำวัน ${G.mode.daily} (#${G.seed})` : `เกาะ #${G.seed}`} · ${G.world.kind.name}`;
     $("#endTitle").textContent = win ? "ผู้รอดชีวิตคนสุดท้าย!" : "จบเกมแล้ว";
     $("#endRank").textContent = `#${G.deathRank}`;
@@ -937,7 +941,7 @@ function start(mode) {
   const seed = mode?.seed ?? (fixed > 0 ? Math.floor(fixed) : 1 + Math.floor(Math.random() * 99999));
   newMatch(seed);
   G.mode = { seed, daily: mode?.daily ?? null };
-  G.tally = emptyTally(); G.tally.daily = !!G.mode.daily; G.missionT = 0; G.freshMissions = [];
+  G.tally = emptyTally(); G.tally.daily = !!G.mode.daily; G.missionT = 0; G.freshMissions = []; G.starsAtStart = mState().stars;
   menuOpen = false; $("#pause").hidden = true;
   autoQ = createAutoQuality(autoStart);
   cam.yaw = G.player.yaw; cam.pitch = -0.25;
@@ -1225,6 +1229,8 @@ function showTitleView(name) {
   for (const v of document.querySelectorAll("#title [data-view]")) v.hidden = v.dataset.view !== name;
   if (name === "settings") $("#title [data-view=settings] h2").after($("#settingsBox"));
   renderSettings();
+  $(".menu-card").classList.toggle("look-open", name === "look");
+  if (name === "look") { renderLook(); startPreview(); }
 }
 function showPauseView(name) {
   for (const v of document.querySelectorAll("#pause [data-pview]")) v.hidden = v.dataset.pview !== name;
@@ -1274,13 +1280,15 @@ function mState() {
 }
 /** ระหว่างเล่น: ภารกิจสำเร็จเมื่อไรก็แจ้งทันที */
 function missionTick() {
+  const starsBefore = mState().stars;
   const r = checkMissions(mState(), G.tally);
   if (!r.fresh.length) return;
   settings.missions = r.state; saveSettings();
+  const un = newUnlocks(starsBefore, r.state.stars);
   for (const m of r.fresh) G.freshMissions.push(m.id);
   const m = r.fresh[0];
   const pop = $("#missionPop");
-  pop.textContent = `🎯 ภารกิจสำเร็จ! ${m.text} +${STARS[m.tier]}⭐`;
+  pop.textContent = `🎯 ภารกิจสำเร็จ! ${m.text} +${STARS[m.tier]}⭐${un.length ? ` · ปลดล็อก${un.map((u) => u.name).join(", ")}` : ""}`;
   pop.classList.add("on");
   clearTimeout(missionTick.t);
   missionTick.t = setTimeout(() => pop.classList.remove("on"), 3500);
@@ -1306,6 +1314,71 @@ function missionSummary() {
   return `${st.done.length}/3 สำเร็จ · ⭐ ${st.stars}`;
 }
 
+// ---------- ตกแต่งตัวละคร ----------
+function myLook() { return sanitizeLook(settings.look, mState().stars); }
+const preview = { r: null, scene: null, cam: null, mesh: null, raf: 0 };
+function buildPreview() {
+  const look = myLook();
+  if (preview.mesh) { preview.scene.remove(preview.mesh.root); disposeScene(preview.mesh.root); }
+  const m = makeActorMesh(findLook("shirt", look.shirt).color, true, look);
+  m.gun.visible = false;
+  m.chute.visible = true; m.chute.scale.setScalar(0.34); m.chute.position.y = 2.75;
+  m.armL.rotation.z = -0.5; m.armR.rotation.z = 0.5; // จับสายร่ม
+  preview.scene.add(m.root);
+  preview.mesh = m;
+}
+function startPreview() {
+  const cv = $("#lookCanvas");
+  if (!preview.r) {
+    try {
+      preview.r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+    } catch { cv.hidden = true; return; } // เครื่องที่เปิด 3D เพิ่มไม่ได้: ยังเลือกของได้ตามปกติ
+    preview.r.outputColorSpace = THREE.SRGBColorSpace;
+    preview.r.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+    preview.scene = new THREE.Scene();
+    preview.scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6a55, 1.7));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.3); sun.position.set(3, 5, 4); preview.scene.add(sun);
+    preview.cam = new THREE.PerspectiveCamera(35, 1, 0.1, 50);
+    preview.cam.position.set(0, 2.0, 6.6); preview.cam.lookAt(0, 1.85, 0);
+  }
+  const w = cv.clientWidth || 180, h = cv.clientHeight || 220;
+  preview.r.setSize(w, h, false);
+  preview.cam.aspect = w / h; preview.cam.updateProjectionMatrix();
+  buildPreview();
+  cancelAnimationFrame(preview.raf);
+  const loop = (t) => {
+    if ($("#title [data-view=look]").hidden || $("#title").hidden) return;
+    preview.mesh.root.rotation.y = t / 1800; // หมุนช้าๆ ให้เห็นรอบตัว
+    preview.r.render(preview.scene, preview.cam);
+    preview.raf = requestAnimationFrame(loop);
+  };
+  preview.raf = requestAnimationFrame(loop);
+}
+function renderLook() {
+  const stars = mState().stars, look = myLook();
+  for (const row of document.querySelectorAll(".look-row")) {
+    const kind = row.dataset.kind;
+    row.querySelector(".chips").replaceChildren(...LOOKS[kind].map((it) => {
+      const b = document.createElement("button");
+      const open = isUnlocked(it, stars);
+      b.className = `chip${look[kind] === it.id ? " on" : ""}${open ? "" : " locked"}`;
+      b.title = open ? it.name : `${it.name} — ปลดล็อกเมื่อมีดาว ${it.stars}`;
+      b.setAttribute("aria-label", b.title);
+      if (kind === "shirt") { b.classList.add("swatch"); b.style.setProperty("--c", `#${it.color.toString(16).padStart(6, "0")}`); }
+      b.textContent = open ? (kind === "shirt" ? "" : it.name) : kind === "shirt" ? `🔒${it.stars}⭐` : `🔒 ${it.name} ${it.stars}⭐`;
+      b.disabled = !open;
+      b.addEventListener("click", () => {
+        settings.look = { ...look, [kind]: it.id }; saveSettings();
+        renderLook(); if (preview.scene) buildPreview();
+      });
+      return b;
+    }));
+  }
+  $("#lookName").textContent = LOOK_KINDS.map((k) => `${KIND_NAME[k]}: ${findLook(k, look[k]).name}`).join(" · ");
+  const nx = nextUnlock(stars);
+  $("#lookInfo").textContent = `ดาวสะสม ⭐ ${stars} (ได้จากภารกิจรายวัน) · ${nx ? `ชิ้นต่อไป: ${nx.name} (${KIND_NAME[nx.kind]}) ที่ ⭐ ${nx.stars}` : "ปลดล็อกครบทุกชิ้นแล้ว!"}`;
+}
+
 function renderSettings() {
   for (const b of document.querySelectorAll("[data-diff]")) b.classList.toggle("on", b.dataset.diff === settings.diff);
   for (const b of document.querySelectorAll("[data-q]")) b.classList.toggle("on", b.dataset.q === settings.quality);
@@ -1321,7 +1394,9 @@ function renderSettings() {
   $("#statGrid").replaceChildren(...cells.map(([v, k]) => { const el = document.createElement("div"); el.innerHTML = "<b></b><span></span>"; el.firstChild.textContent = v; el.lastChild.textContent = k; return el; }));
   if (dailyKind.date !== d) { dailyKind.date = d; dailyKind.name = makeTerrain(dailySeed(d)).name; }
   $("#dailyNote").textContent = best ? `${dailyKind.name} · วันนี้ทำได้ดีสุด #${best.rank}` : dailyKind.name;
-  $("#missionCount").textContent = $("#pMissionCount").textContent = missionSummary();
+  $("#pMissionCount").textContent = missionSummary();
+  $("#missionCount").textContent = `${mState().done.length}/3`;
+  $("#lookCount").textContent = `⭐ ${mState().stars}`;
   renderMissions($("#missionList"), null);
   if (G && running) renderMissions($("#pauseMissions"), G.over ? null : G.tally);
   const left = msToReset(), h = Math.floor(left / 3600e3), mi = Math.floor((left % 3600e3) / 60e3);

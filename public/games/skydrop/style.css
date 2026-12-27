@@ -187,7 +187,9 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 
 /* ---------- เมนูหลัก / เมนูระหว่างเล่น ---------- */
 .logo h1 { margin-top: 6px; }
-.menu { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 6px; }
+.menu { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 12px 0 6px; }
+.menu .item { grid-column: span 2; }
+.menu .half { grid-column: span 3; }
 .menu .primary { grid-column: 1 / -1; margin: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.25; padding: 10px 20px; }
 .menu .primary small { font-size: 12px; font-weight: 500; opacity: .75; }
 .menu .primary small:empty { display: none; }
@@ -197,7 +199,8 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 .item.danger { color: #ffb3a8; border-color: rgba(255,120,100,.45); }
 .item.danger.sure { background: #e0523f; color: #fff; }
 #pause .menu { grid-template-columns: 1fr 1fr; }
-#pause .menu .danger { grid-column: 1 / -1; }
+#pause .menu .item { grid-column: auto; }
+#pause .menu .danger, #pause .menu .wide { grid-column: 1 / -1; }
 .back-btn { margin-top: 10px; padding: 7px 18px; }
 .mini { font-size: 12px; opacity: .75; margin: 6px 0 0; }
 .mini:empty { display: none; }
@@ -248,3 +251,28 @@ body { font-family: "Noto Sans Thai", system-ui, sans-serif; -webkit-user-select
 .touch #missionPop { left: max(12px, env(safe-area-inset-left)); top: 96px; transform: translateX(-8px); white-space: normal; max-width: 30vw; font-size: 13px; line-height: 1.35; padding: 6px 10px; text-align: left; }
 .touch #missionPop.on { transform: none; }
 @media (max-height: 460px) { body:not(.touch) #missionPop { top: 52px; font-size: 13px; } .missions li { font-size: 13px; padding: 5px 9px; } }
+
+/* ตกแต่งตัวละคร */
+.menu .half span { color: #ffd23f; font-weight: 700; }
+.look { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: center; text-align: left; }
+#lookCanvas { width: 150px; height: 200px; border-radius: 12px; background: radial-gradient(circle at 50% 35%, rgba(130,190,255,.35), rgba(255,255,255,.04)); }
+.look-row { margin: 4px 0 8px; }
+.look-row > span { display: block; font-size: 12px; opacity: .75; margin-bottom: 3px; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip { font: 600 12px "Noto Sans Thai", sans-serif; color: #fff; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: 4px 8px; cursor: pointer; }
+.chip.on { border-color: #ffd23f; box-shadow: 0 0 0 2px #ffd23f; background: rgba(255,210,63,.18); }
+.chip.locked { opacity: .5; cursor: default; font-size: 11px; }
+.chip.swatch { width: 30px; height: 30px; padding: 0; border-radius: 50%; background: var(--c); }
+.chip.swatch.locked { width: auto; border-radius: 8px; padding: 4px 6px; background: linear-gradient(90deg, var(--c) 0 6px, rgba(255,255,255,.1) 6px); padding-left: 10px; }
+.look-name { font-size: 13px; margin: 6px 0 0; }
+@media (max-height: 460px) and (min-width: 600px) {
+  .menu-card.look-open { grid-template-columns: 1fr; max-width: 640px; }
+  .menu-card.look-open .logo { display: none; }
+  .look { grid-template-columns: 130px 1fr; gap: 10px; }
+  #lookCanvas { width: 130px; height: 170px; }
+  .look-row { margin: 2px 0 4px; }
+  .chip { padding: 3px 6px; font-size: 11px; }
+  .chip.swatch { width: 24px; height: 24px; }
+  .look-name { display: none; }
+}
+@media (max-width: 420px) { .look { grid-template-columns: 1fr; } #lookCanvas { margin: 0 auto; } }

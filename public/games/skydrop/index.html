@@ -84,7 +84,8 @@
         <nav class="menu" aria-label="เมนูหลัก">
           <button id="startBtn" class="primary"><span id="startLabel">เริ่มเล่น</span><small id="startNote">เกาะสุ่ม ใหม่ทุกรอบ</small></button>
           <button id="dailyBtn" class="primary alt"><span id="dailyLabel">เกาะประจำวัน</span><small id="dailyNote"></small></button>
-          <button class="item wide" data-go="missions">🎯 ภารกิจวันนี้ <span id="missionCount"></span></button>
+          <button class="item half" data-go="missions">🎯 ภารกิจวันนี้ <span id="missionCount"></span></button>
+          <button class="item half" data-go="look">👕 ตัวละคร <span id="lookCount"></span></button>
           <button class="item" data-go="how">📖 วิธีเล่น</button>
           <button class="item" data-go="settings">⚙ ตั้งค่า</button>
           <button class="item" data-go="stats">🏆 สถิติ</button>
@@ -131,6 +132,21 @@
         <h2>ภารกิจวันนี้</h2>
         <ul class="missions" id="missionList"></ul>
         <p class="mini" id="missionInfo"></p>
+        <button class="item back-btn" data-go="main">← กลับเมนู</button>
+      </div>
+
+      <div class="view" data-view="look" hidden>
+        <h2>ตัวละคร</h2>
+        <div class="look">
+          <canvas id="lookCanvas" aria-label="ภาพตัวอย่างตัวละคร"></canvas>
+          <div class="look-opts">
+            <div class="look-row" data-kind="shirt"><span>เสื้อ</span><div class="chips"></div></div>
+            <div class="look-row" data-kind="hat"><span>หมวก</span><div class="chips"></div></div>
+            <div class="look-row" data-kind="chute"><span>ร่ม</span><div class="chips"></div></div>
+          </div>
+        </div>
+        <p class="look-name" id="lookName"></p>
+        <p class="mini" id="lookInfo"></p>
         <button class="item back-btn" data-go="main">← กลับเมนู</button>
       </div>
 
