@@ -1,6 +1,6 @@
 // รถบักกี้ของ SKYDROP: ฟิสิกส์แบบง่าย (ไม่มี DOM ทดสอบด้วย Node ได้)
 // ทิศ: yaw = 0 หันไป +z · ไปข้างหน้า = (sin yaw, cos yaw) · ขวา = (-cos yaw, sin yaw)
-import { moveCircle, slopeAt } from "./world.js";
+import { moveCircle, slopeAt, SHORE } from "./world.js";
 
 export const CAR = {
   max: 17, // ม./วินาที (~61 กม./ชม.) — วิ่งเร็วได้ 7.4
@@ -63,4 +63,49 @@ export function exitSpot(v, world, cols) {
     if (Math.hypot(p.x - v.x - ox, p.z - v.z - oz) < 0.4) return p;
   }
   return { x: v.x, z: v.z };
+}
+
+// ---------- เรือ ----------
+export const BOAT = { max: 15, rev: 4, accel: 7, brake: 10, coast: 3, steer: 1.25, radius: 1.3, edge: 195 };
+const isWater = (world, x, z) => world.heightAt(x, z) < SHORE - 0.15;
+
+/** ขยับเรือ: วิ่งได้เฉพาะในน้ำ ชนฝั่ง = หยุด/เด้ง คืน { crash } */
+export function stepBoat(v, ctl, dt, world) {
+  const th = Math.max(-1, Math.min(1, ctl.throttle || 0)), st = Math.max(-1, Math.min(1, ctl.steer || 0));
+  if (th > 0.05) v.speed += (v.speed < -0.3 ? BOAT.brake : BOAT.accel) * th * dt;
+  else if (th < -0.05) v.speed -= (v.speed > 0.3 ? BOAT.brake : BOAT.accel * 0.6) * -th * dt;
+  else v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), BOAT.coast * dt);
+  v.speed = Math.max(-BOAT.rev, Math.min(BOAT.max, v.speed));
+  // เรือเลี้ยวได้แม้ช้า (ใบพัดดัน) แต่ไวขึ้นเมื่อเร็ว
+  const grip = (0.35 + 0.65 * Math.min(1, Math.abs(v.speed) / 6)) * (v.speed < -0.2 ? -1 : 1);
+  v.yaw -= st * BOAT.steer * grip * dt;
+  let crash = 0;
+  const want = v.speed * dt;
+  if (Math.abs(want) > 1e-4) {
+    const nx = v.x + Math.sin(v.yaw) * want, nz = v.z + Math.cos(v.yaw) * want;
+    const dir = Math.sign(want), r = BOAT.radius;
+    const bowX = nx + Math.sin(v.yaw) * r * dir, bowZ = nz + Math.cos(v.yaw) * r * dir;
+    const free = isWater(world, nx, nz) && isWater(world, bowX, bowZ) && Math.hypot(nx, nz) < BOAT.edge;
+    if (free) { v.x = nx; v.z = nz; } else {
+      if (Math.abs(v.speed) > 3) crash = Math.abs(v.speed);
+      v.speed = -Math.sign(v.speed) * Math.min(1.5, Math.abs(v.speed) * 0.2);
+    }
+  }
+  v.y = 0.05;
+  v.pitch = 0; v.roll = 0;
+  return { crash };
+}
+
+/** จุดขึ้นฝั่งจากเรือ: บกที่ใกล้ที่สุดภายใน 6 ม. (null = ไกลฝั่งเกินไป) */
+export function boatExit(v, world, cols) {
+  let best = null;
+  for (let r = 1.5; r <= 6 && !best; r += 0.5) {
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, x = v.x + Math.cos(a) * r, z = v.z + Math.sin(a) * r;
+      if (world.heightAt(x, z) < SHORE + 0.15) continue;
+      const p = moveCircle(world, cols, x, z, 0, 0);
+      if (Math.hypot(p.x - x, p.z - z) < 0.3) { best = p; break; }
+    }
+  }
+  return best;
 }

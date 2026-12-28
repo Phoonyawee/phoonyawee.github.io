@@ -8,11 +8,11 @@ import {
 } from "./lib/rules.js";
 import { newBrain, chooseDrop, decide, checkStuck, aimError, engageRange, skillFor, DIFFICULTY } from "./lib/bots.js";
 import { initSound, setSound, gunshot, sfx, planeHum, carEngine } from "./src/sound.js";
-import { CAR, stepCar, exitSpot, ramDamage } from "./lib/vehicle.js";
+import { CAR, stepCar, exitSpot, ramDamage, BOAT, stepBoat, boatExit } from "./lib/vehicle.js";
 import { LOOKS, LOOK_KINDS, KIND_NAME, findLook, isUnlocked, sanitizeLook, newUnlocks, nextUnlock, botLook } from "./lib/cosmetics.js";
 import { missionsFor, freshState, progressOf, checkMissions, commitTally, progressText, emptyTally, msToReset, STARS, TIER_NAME } from "./lib/missions.js";
 import { bangkokDate, dailySeed, parseIsland, recordMatch, emptyStats, shareText, QUALITY, createAutoQuality } from "./lib/meta.js";
-import { buildScene, makeActorMesh, poseActor, makePlane, makeLootMesh, disposeScene, SHIRTS, makeCarMesh, poseCar } from "./src/scene.js";
+import { buildScene, makeActorMesh, poseActor, makePlane, makeLootMesh, disposeScene, SHIRTS, makeCarMesh, poseCar, makeBoatMesh, poseBoat } from "./src/scene.js";
 import { createInput } from "./src/input.js";
 
 const $ = (s) => document.querySelector(s);
@@ -116,10 +116,15 @@ function newMatch(seed) {
   for (let i = 1; i <= N_BOTS; i++) mk(i, true);
 
   const cars = world.vehicles.map((c, i) => {
-    const v = { id: i, x: c.x, z: c.z, y: world.heightAt(c.x, c.z), yaw: c.yaw, speed: 0, pitch: 0, roll: 0, steerVis: 0, driver: null, mesh: makeCarMesh(c.color) };
+    const v = { id: i, kind: "car", x: c.x, z: c.z, y: world.heightAt(c.x, c.z), yaw: c.yaw, speed: 0, pitch: 0, roll: 0, steerVis: 0, driver: null, mesh: makeCarMesh(c.color) };
     built.scene.add(v.mesh.root);
     return v;
   });
+  for (const [i, b] of world.boats.entries()) {
+    const v = { id: 100 + i, kind: "boat", x: b.x, z: b.z, y: 0.05, yaw: b.yaw, speed: 0, pitch: 0, roll: 0, steerVis: 0, driver: null, mesh: makeBoatMesh(b.color) };
+    built.scene.add(v.mesh.root);
+    cars.push(v);
+  }
   const loot = new Map();
   G = {
     cars, nearCar: null, carFirst: false, lookAt: -9, carHint: 0,
@@ -219,6 +224,7 @@ const CAR_REACH = 3.4;
 /** รถเป็นสิ่งกีดขวาง: ตัวรถประมาณเป็นวงกลม 2 วง (หน้า/หลัง) */
 function pushFromCars(a) {
   for (const c of G.cars) {
+    if (c.kind === "boat") continue;
     if (Math.abs(c.x - a.x) > 4 || Math.abs(c.z - a.z) > 4 || Math.abs(c.y - a.y) > 2.2) continue;
     for (const k of [-0.8, 0.8]) {
       const cx = c.x + Math.sin(c.yaw) * k, cz = c.z + Math.cos(c.yaw) * k;
@@ -227,10 +233,11 @@ function pushFromCars(a) {
     }
   }
 }
-function nearestCar(a, maxD = CAR_REACH) {
+function nearestCar(a, maxD = CAR_REACH, kind = null) {
   let best = null, bd = maxD;
   for (const c of G.cars) {
-    const d = Math.hypot(c.x - a.x, c.z - a.z) - 1.2;
+    if (kind && c.kind !== kind) continue;
+    const d = Math.hypot(c.x - a.x, c.z - a.z) - (c.kind === "boat" ? 3.2 : 1.2); // เรือจอดในน้ำ: เอื้อมจากชายหาดได้
     if (!c.driver && d < bd && Math.abs(c.y - a.y) < 2.5) { bd = d; best = c; }
   }
   return best;
@@ -243,22 +250,29 @@ function enterCar(a, c) {
   a.carT = 0; a.carStuck = 0; a.carRev = 0; a.carCrash = 0;
   if (a === G.player) { sfx("door"); G.aimToggle = false; G.carHint = 5; G.lookAt = -9; }
 }
-function leaveCar(a) {
+const vName = (c) => (c.kind === "boat" ? "เรือ" : "รถ");
+function leaveCar(a, force = false) {
   const c = a.car;
-  if (!c) return;
-  const p = exitSpot(c, G.world, G.cols);
+  if (!c) return false;
+  let p = c.kind === "boat" ? boatExit(c, G.world, G.cols) : exitSpot(c, G.world, G.cols);
+  if (!p) { // เรือกลางทะเล: ลงไม่ได้
+    if (!force) { if (a === G.player) hud.toast("ไกลฝั่งเกินไป — ขับเข้าใกล้ฝั่งก่อนลงเรือ", 2.2); return false; }
+    p = { x: c.x, z: c.z };
+  }
   a.x = p.x; a.z = p.z; a.y = G.world.heightAt(p.x, p.z); a.vy = 0;
   c.driver = null; a.car = null;
   c.speed *= 0.5;
   if (a.bot) a.carCool = G.t + 20;
   if (a === G.player) { sfx("door"); carEngine(null); }
+  return true;
 }
 /** ขับรถ 1 ช่วง: ฟิสิกส์ ชนรถคันอื่น ชนคน แล้วพาคนขับไปด้วย */
 function driveCar(c, ctl, dt) {
   const a = c.driver;
-  const r = stepCar(c, ctl, dt, G.world, G.cols);
+  const boat = c.kind === "boat";
+  const r = boat ? stepBoat(c, ctl, dt, G.world) : stepCar(c, ctl, dt, G.world, G.cols);
   for (const o of G.cars) {
-    if (o === c) continue;
+    if (o === c || o.kind !== c.kind) continue;
     const ex = c.x - o.x, ez = c.z - o.z, d = Math.hypot(ex, ez);
     if (d < 2.7 && d > 1e-4) {
       c.x = o.x + (ex / d) * 2.7; c.z = o.z + (ez / d) * 2.7;
@@ -277,7 +291,7 @@ function driveCar(c, ctl, dt) {
     }
   }
   // ชนคน
-  if (Math.abs(c.speed) > CAR.ramMin && a) {
+  if (Math.abs(c.speed) > CAR.ramMin && a && !boat) {
     const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw), dir = Math.sign(c.speed);
     for (const b of G.actors) {
       if (!b.alive || b === a || b.car || b.phase !== "ground" || Math.abs(b.y - c.y) > 2) continue;
@@ -294,8 +308,8 @@ function driveCar(c, ctl, dt) {
       c.speed *= 0.7;
     }
   }
-  if (a === G.player && G.tally) G.tally.drive += Math.abs(c.speed) * dt;
-  if (a) { a.x = c.x - Math.sin(c.yaw) * 0.55; a.z = c.z - Math.cos(c.yaw) * 0.55; a.y = c.y + 0.5; a.yaw = c.yaw; a.moving = Math.abs(c.speed) > 0.5; a.vy = 0; }
+  if (a === G.player && G.tally && !boat) G.tally.drive += Math.abs(c.speed) * dt;
+  if (a) { a.x = c.x - Math.sin(c.yaw) * 0.55; a.z = c.z - Math.cos(c.yaw) * 0.55; a.y = c.y + (boat ? -0.05 : 0.5); a.yaw = c.yaw; a.moving = Math.abs(c.speed) > 0.5; a.vy = 0; }
   return r;
 }
 
@@ -409,7 +423,7 @@ function hurt(b, dmg, by, how) {
 
 function kill(b, by, how) {
   if (!b.alive) return;
-  if (b.car) leaveCar(b);
+  if (b.car) leaveCar(b, true);
   b.alive = false; b.deadAt = G.t;
   b.mesh.body.rotation.z = Math.PI / 2;
   b.mesh.body.position.y = 0.3;
@@ -722,7 +736,7 @@ function botWantCar(a, enemy) {
   const far = Math.hypot(dest.x - a.x, dest.z - a.z) - dest.r * 0.5;
   if (!a.carGoal) {
     if (a.kit.weapon === "fist" || far < 70 || G.t < (a.carCool ?? 0)) return;
-    const c = nearestCar(a, 35);
+    const c = nearestCar(a, 35, "car");
     if (!c) return;
     a.carGoal = c; a.carGoalAt = G.t;
   }
@@ -846,7 +860,7 @@ function render(dt, now) {
   }
   for (const c of G.cars) {
     c.mesh.root.visible = Math.hypot(c.x - camera.position.x, c.z - camera.position.z) < QUALITY[qLevel].fog + 20;
-    if (c.mesh.root.visible) poseCar(c.mesh, c, dt);
+    if (c.mesh.root.visible) { if (c.kind === "boat") poseBoat(c.mesh, c, now / 1000); else poseCar(c.mesh, c, dt); }
   }
   // ของ: หมุน และซ่อนเมื่ออยู่ไกล
   G.lootTick -= dt;
@@ -889,7 +903,8 @@ function frame(now) {
   prevNow = now;
   applyQuality(wantQuality());
   planeHum(running && !G.over && G.player.phase === "plane");
-  carEngine(running && !paused && !G.over && G.player.car ? Math.min(1, Math.abs(G.player.car.speed) / CAR.max) : null);
+  const pc = G.player.car;
+  carEngine(running && !paused && !G.over && pc ? Math.min(1, Math.abs(pc.speed) / (pc.kind === "boat" ? BOAT.max : CAR.max)) * (pc.kind === "boat" ? 0.8 : 1) : null);
   updateCamera(dt);
   render(dt, now);
   if (running) hud.update(dt);
@@ -968,7 +983,8 @@ const COACH = [
   { id: "loot", when: (p) => p.phase === "ground" && p.kit.weapon === "fist", text: T("หาของที่มีวงสีเหลือง = ปืน เดินไปใกล้แล้วแตะ \"เก็บ\"", "หาของที่มีวงสีเหลือง = ปืน เดินไปใกล้แล้วกด E") },
   { id: "fire", when: (p) => p.phase === "ground" && p.kit.weapon !== "fist", text: T("ได้ปืนแล้ว! กดปุ่ม \"ยิง\" ค้างแล้วลากเพื่อเล็ง · \"เล็ง\" = ซูม", "คลิกเพื่อยิง · คลิกขวาค้าง = ซูม · R = รีโหลด") },
   { id: "shots", when: () => G.heardShot, text: T("ลูกศรรอบเป้าบอกทิศเสียงปืน — \"หมอบ\" หลังลังหรือกำแพงหินเพื่อหลบ", "ลูกศรรอบเป้าบอกทิศเสียงปืน — กด C หมอบหลังลังหรือกำแพงหินเพื่อหลบ") },
-  { id: "car", when: (p) => p.phase === "ground" && !!G.nearCar && !p.car, text: T("รถบักกี้! แตะ \"ขึ้นรถ\" แล้วใช้จอยซ้ายขับ — ขับเร็วชนศัตรูได้ แต่เสียงดังและยิงไม่ได้ระหว่างขับ", "รถบักกี้! กด E ขึ้นรถ ใช้ WASD ขับ — ขับเร็วชนศัตรูได้ แต่เสียงดังและยิงไม่ได้ระหว่างขับ") },
+  { id: "boat", when: (p) => p.phase === "ground" && G.nearCar?.kind === "boat" && !p.car, text: T("เรือ! แตะ \"ขึ้นเรือ\" แล้วขับเลียบฝั่งไปอีกด้านของเกาะได้เร็ว — ลงเรือได้เมื่ออยู่ใกล้ฝั่ง", "เรือ! กด E ขึ้นเรือ ขับเลียบฝั่งไปอีกด้านของเกาะได้เร็ว — ลงเรือได้เมื่ออยู่ใกล้ฝั่ง") },
+  { id: "car", when: (p) => p.phase === "ground" && G.nearCar?.kind === "car" && !p.car, text: T("รถบักกี้! แตะ \"ขึ้นรถ\" แล้วใช้จอยซ้ายขับ — ขับเร็วชนศัตรูได้ แต่เสียงดังและยิงไม่ได้ระหว่างขับ", "รถบักกี้! กด E ขึ้นรถ ใช้ WASD ขับ — ขับเร็วชนศัตรูได้ แต่เสียงดังและยิงไม่ได้ระหว่างขับ") },
   { id: "zone", when: () => G.zone.started, text: T("วงสีขาวบนแผนที่คือวงถัดไป ไปให้ทันก่อนวงสีฟ้าหด อยู่นอกวงจะเสียเลือด", "วงสีขาวบนแผนที่คือวงถัดไป ไปให้ทันก่อนวงสีฟ้าหด อยู่นอกวงจะเสียเลือด") },
   { id: "heal", when: (p) => p.phase === "ground" && p.hp < 70, text: T("เลือดลด: หลบแล้วแตะ \"พันแผล\" (ต้องมีผ้าพันแผล)", "เลือดลด: หลบแล้วกด H พันแผล (ต้องมีผ้าพันแผล)") },
   { id: "swap", when: (p) => !!p.kit.other, text: T("มีปืน 2 กระบอกแล้ว แตะ \"สลับปืน\" — ลูกซองดีระยะใกล้ ไรเฟิลดีระยะไกล", "มีปืน 2 กระบอกแล้ว กด Q หรือ 1/2 สลับ — ลูกซองดีระยะใกล้ ไรเฟิลดีระยะไกล") },
@@ -1087,7 +1103,7 @@ const hud = (() => {
     for (const c of G.cars) {
       if (c.driver === G.player) continue;
       const [cx, cz] = toM(c.x, c.z);
-      ctx.fillStyle = c.driver ? "#e8553d" : "#fff";
+      ctx.fillStyle = c.driver ? "#e8553d" : c.kind === "boat" ? "#8fe3ff" : "#fff";
       ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5); ctx.strokeRect(cx - 2.5, cz - 2.5, 5, 5);
     }
     // ผู้เล่น (ลูกศร)
@@ -1129,7 +1145,7 @@ const hud = (() => {
         set(`slot${i}`, el.slots[i], g ? `${i + 1} ${WEAPONS[g.weapon].short} ${g.on ? "" : `(${g.mag})`}` : `${i + 1} ว่าง`);
         el.slots[i].classList.toggle("on", !!g && g.on);
       });
-      set("stance", el.stance, p.car ? `🚗 ${Math.round(Math.abs(p.car.speed) * 3.6)} กม./ชม.` : p.crouch ? "หมอบ" : p.sprint ? "วิ่งเร็ว" : p.aiming ? "เล็ง" : "");
+      set("stance", el.stance, p.car ? `${p.car.kind === "boat" ? "🚤" : "🚗"} ${Math.round(Math.abs(p.car.speed) * 3.6)} กม./ชม.` : p.crouch ? "หมอบ" : p.sprint ? "วิ่งเร็ว" : p.aiming ? "เล็ง" : "");
       el.aimBtn.classList.toggle("on", p.aiming);
       el.crouchBtn.classList.toggle("on", p.crouch);
       el.swapBtn.hidden = !p.kit.other;
@@ -1144,8 +1160,8 @@ const hud = (() => {
         if (p.phase === "plane") pr = touch ? "แตะปุ่ม \"กระโดด\" เพื่อกระโดดร่ม" : "กด Space เพื่อกระโดดร่ม (คลิกจอเพื่อหมุนกล้อง)";
         else if (p.phase === "fall") pr = touch ? "จอยซ้ายบังคับทิศ · แตะ \"กางร่ม\"" : "WASD บังคับทิศ · Space กางร่ม";
         else if (p.phase === "chute") pr = "เลือกจุดลงจอดใกล้บ้าน มีของให้เก็บ";
-        else if (p.car) pr = G.carHint > 0 ? (touch ? "จอยซ้าย: ดันขึ้น = เร่ง · ลง = ถอย · ซ้าย/ขวา = เลี้ยว" : "W เร่ง · S เบรก/ถอย · A/D เลี้ยว · [E] ลงรถ") : "";
-        else if (G.carFirst) pr = `${touch ? "" : "[E] "}ขึ้นรถ`;
+        else if (p.car) pr = G.carHint > 0 ? (touch ? "จอยซ้าย: ดันขึ้น = เร่ง · ลง = ถอย · ซ้าย/ขวา = เลี้ยว" : `W เร่ง · S เบรก/ถอย · A/D เลี้ยว · [E] ลง${vName(p.car)}`) : "";
+        else if (G.carFirst) pr = `${touch ? "" : "[E] "}ขึ้น${vName(G.nearCar)}`;
         else if (G.near) {
           const into = G.near.kind === "weapon" && p.kit.weapon !== "fist" && p.kit.other ? ` (แทน${WEAPONS[p.kit.weapon].short}ในมือ)` : "";
           pr = `${touch ? "" : "[E] "}เก็บ ${lootLabel(G.near)}${into}`;
@@ -1155,8 +1171,8 @@ const hud = (() => {
       el.prompt.classList.toggle("on", !!pr && !(touch && (G.near || G.nearCar) && p.phase === "ground" && !p.car));
       set("jump", el.jump, p.phase === "plane" ? "กระโดด" : p.phase === "fall" ? "กางร่ม" : "กระโดด");
       el.pickup.hidden = !((G.near || G.carFirst || p.car) && p.phase === "ground" && p.alive);
-      if (p.car) set("pickupBtn", el.pickup, "ลงรถ");
-      else if (G.carFirst) set("pickupBtn", el.pickup, "ขึ้นรถ");
+      if (p.car) set("pickupBtn", el.pickup, `ลง${vName(p.car)}`);
+      else if (G.carFirst) set("pickupBtn", el.pickup, `ขึ้น${vName(G.nearCar)}`);
       else if (G.near) set("pickupBtn", el.pickup, `เก็บ\n${G.near.kind === "weapon" ? WEAPONS[G.near.weapon].short : "เกราะ"}`);
       document.body.classList.toggle("driving", !!p.car);
       set("fireBtn", el.fire, p.kit.weapon === "fist" ? "ต่อย" : "ยิง");
@@ -1266,8 +1282,8 @@ $("#quitBtn").addEventListener("click", () => {
   goTitle();
 });
 $("#ctrlText").textContent = $("#pauseCtrl").textContent = mobile
-  ? "จอยซ้าย = เดิน (ดันสุด = วิ่งเร็ว) · ลากจอขวา = หมุนกล้อง · ปุ่มยิงลากเล็งได้ · ปุ่มเล็ง = ซูม · หมอบหลังลัง/กำแพงเพื่อหลบกระสุน · ใกล้รถแตะ \"ขึ้นรถ\" แล้วใช้จอยซ้ายขับ"
-  : "WASD = เดิน · Shift = วิ่งเร็ว · C = หมอบ · เมาส์ = เล็ง · คลิก = ยิง · คลิกขวาค้าง = ซูม · Q/1/2 = สลับปืน · Space = กระโดด/กางร่ม · E = เก็บ/ขึ้น-ลงรถ · R = รีโหลด · H = พันแผล · ในรถ: W/S = เร่ง/ถอย, A/D = เลี้ยว";
+  ? "จอยซ้าย = เดิน (ดันสุด = วิ่งเร็ว) · ลากจอขวา = หมุนกล้อง · ปุ่มยิงลากเล็งได้ · ปุ่มเล็ง = ซูม · หมอบหลังลัง/กำแพงเพื่อหลบกระสุน · ใกล้รถ/เรือแตะ \"ขึ้นรถ\" หรือ \"ขึ้นเรือ\" แล้วใช้จอยซ้ายขับ"
+  : "WASD = เดิน · Shift = วิ่งเร็ว · C = หมอบ · เมาส์ = เล็ง · คลิก = ยิง · คลิกขวาค้าง = ซูม · Q/1/2 = สลับปืน · Space = กระโดด/กางร่ม · E = เก็บ/ขึ้น-ลงรถหรือเรือ · R = รีโหลด · H = พันแผล · ขับ: W/S = เร่ง/ถอย, A/D = เลี้ยว";
 
 // ระดับความยากและเสียง (จำไว้ในเครื่อง)
 const dailyKind = { date: null, name: "" };

@@ -344,6 +344,37 @@ export function poseCar(m, v, dt) {
   });
 }
 
+// ---------- เรือ ----------
+const boatGeo = {
+  hull: new THREE.BoxGeometry(1.7, 0.6, 3.4), bow: new THREE.ConeGeometry(1.2, 1.5, 4, 1),
+  deck: new THREE.BoxGeometry(1.35, 0.08, 3.0), seat: new THREE.BoxGeometry(1.3, 0.22, 0.5),
+  stripe: new THREE.BoxGeometry(1.74, 0.1, 3.42), motor: new THREE.BoxGeometry(0.42, 0.7, 0.45),
+};
+const boatWhite = lam(0xf4f4f4), boatDeck = lam(0xb98b5a);
+
+export function makeBoatMesh(colorIdx) {
+  const root = new THREE.Group(), body = new THREE.Group();
+  root.add(body);
+  const paint = lam(CAR_COLORS[colorIdx % CAR_COLORS.length]);
+  const hull = new THREE.Mesh(boatGeo.hull, paint); hull.position.y = 0.13; body.add(hull);
+  const bow = new THREE.Mesh(boatGeo.bow, paint);
+  bow.rotation.set(Math.PI / 2, Math.PI / 4, 0); bow.scale.set(1, 1, 0.42); bow.position.set(0, 0.13, 2.45); body.add(bow);
+  const stripe = new THREE.Mesh(boatGeo.stripe, boatWhite); stripe.position.y = 0.3; body.add(stripe);
+  const deck = new THREE.Mesh(boatGeo.deck, boatDeck); deck.position.y = 0.44; body.add(deck);
+  const seat = new THREE.Mesh(boatGeo.seat, boatWhite); seat.position.set(0, 0.58, -0.55); body.add(seat);
+  const motor = new THREE.Mesh(boatGeo.motor, carDark); motor.position.set(0, 0.55, -1.85); body.add(motor);
+  return { root, body, wheels: [], boat: true };
+}
+
+/** เรือลอยขึ้นลงตามคลื่น และเชิดหัวเมื่อวิ่งเร็ว */
+export function poseBoat(m, v, t) {
+  const sp = Math.min(1, Math.abs(v.speed || 0) / 15);
+  m.root.position.set(v.x, v.y + Math.sin(t * 1.7 + v.id) * 0.06, v.z);
+  m.root.rotation.y = v.yaw;
+  m.body.rotation.x = -sp * 0.13 + Math.sin(t * 1.3 + v.id) * 0.03;
+  m.body.rotation.z = Math.sin(t * 1.1 + v.id * 2) * 0.04 - (v.steerVis || 0) * sp * 0.12;
+}
+
 // ---------- เครื่องบินและของที่เก็บได้ ----------
 export function makePlane() {
   const g = new THREE.Group();
@@ -384,7 +415,7 @@ export function makeLootMesh(item) {
 
 // ของที่ใช้ร่วมกันทุกรอบ ห้ามทิ้ง
 const SHARED = new Set([...Object.values(geo), skin, pants, gunMat, packMat, shadowMat, ...Object.values(lootGeo), ...Object.values(lootMat), ringGeo, ...Object.values(ringMat), crossMat, nightGlass]);
-for (const g of [...Object.values(carGeo), carDark, carHub, carLight, ...Object.values(hatGeo), ...Object.values(hatMat)]) SHARED.add(g);
+for (const g of [...Object.values(carGeo), carDark, carHub, carLight, ...Object.values(hatGeo), ...Object.values(hatMat), ...Object.values(boatGeo), boatWhite, boatDeck]) SHARED.add(g);
 
 /** คืนหน่วยความจำ GPU ของฉากรอบก่อน (ยกเว้นของที่ใช้ร่วมกัน) */
 export function disposeScene(scene) {

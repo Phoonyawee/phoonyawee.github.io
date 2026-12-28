@@ -481,3 +481,34 @@ test("skydrop: ของตกแต่ง ปลดล็อกตามดา�
   for (let i = 0; i < 200; i++) { const l = C.botLook(rand); hats.add(l.hat); assert.notEqual(l.hat, "crown"); }
   assert.ok(hats.has("none") && hats.size >= 4, "บอทใส่หมวกหลากหลาย");
 });
+
+// ---------- เรือ ----------
+test("skydrop: เรือจอดในน้ำใกล้ฝั่ง วิ่งได้แต่ในน้ำ ขึ้นฝั่งได้เมื่อใกล้", async () => {
+  const W = await import("../../../public/games/skydrop/lib/world.js");
+  const V = await import("../../../public/games/skydrop/lib/vehicle.js");
+  const cols = { near: () => [] };
+  let twins = 0;
+  for (let seed = 1; seed <= 80; seed++) {
+    const w = W.makeWorld(seed);
+    assert.equal(w.boats.length, w.kind.shape === "twin" ? 5 : 3, `seed ${seed}`);
+    if (w.kind.shape === "twin") twins++;
+    for (const b of w.boats) {
+      assert.ok(w.heightAt(b.x, b.z) < W.SHORE - 0.2, "เรืออยู่ในน้ำ");
+      assert.ok(V.boatExit(b, w, cols), "ขึ้นฝั่งได้จากจุดจอด");
+    }
+    assert.deepEqual(W.makeWorld(seed).boats, w.boats);
+    // ขับเต็มกำลังตรงเข้าฝั่ง 10 วินาที: ไม่ขึ้นบก
+    const b = { ...w.boats[0], yaw: w.boats[0].yaw + Math.PI, speed: 0 };
+    for (let i = 0; i < 300; i++) {
+      V.stepBoat(b, { throttle: 1, steer: 0.2 }, 1 / 30, w);
+      assert.ok(w.heightAt(b.x, b.z) < W.SHORE, "เรือขึ้นบก");
+    }
+  }
+  assert.ok(twins >= 3);
+  // ทะเลเปิด: เร่งได้ถึงความเร็วสูงสุด ไม่ออกนอกขอบ
+  const sea = { heightAt: () => -3 };
+  const b = { x: 150, z: 0, yaw: Math.PI / 2, speed: 0 };
+  for (let i = 0; i < 600; i++) V.stepBoat(b, { throttle: 1, steer: 0 }, 1 / 30, sea);
+  assert.ok(Math.hypot(b.x, b.z) <= V.BOAT.edge + 0.01);
+  assert.equal(V.boatExit({ x: 0, z: 0 }, sea, cols), null, "กลางทะเลลงไม่ได้");
+});

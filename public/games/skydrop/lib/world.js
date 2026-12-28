@@ -264,6 +264,31 @@ export function makeWorld(seed) {
     if (vehicles.length >= 8) break;
   }
 
+  // เรือ: จอดในน้ำตื้นใกล้ฝั่ง หัวเรือชี้ออกทะเล (เกาะแฝดมีมากกว่า และจอดใกล้คอคอดก่อน)
+  const rb = rng(seed * 811 + 5);
+  const boats = [];
+  const wet = (x, z) => heightAt(x, z) < SHORE - 0.25;
+  const rays = [];
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2 + rb() * 0.1, dx = Math.cos(a), dz = Math.sin(a);
+    let shore = 0;
+    for (let r = 10; r < 200; r += 1) if (heightAt(dx * r, dz * r) >= SHORE) shore = r; // ฝั่งสุดท้ายตามแนวนี้
+    if (!shore) continue;
+    for (let d = 3.5; d < 9; d += 0.5) {
+      const x = dx * (shore + d), z = dz * (shore + d);
+      if (Math.hypot(x, z) > 190) break;
+      let ok = true;
+      for (let k = 0; k < 8 && ok; k++) ok = wet(x + Math.cos(k * 0.785) * 2.4, z + Math.sin(k * 0.785) * 2.4);
+      const landNear = () => { for (let k = 0; k < 16; k++) for (const rr of [3, 4, 5]) if (heightAt(x + Math.cos(k * 0.39) * rr, z + Math.sin(k * 0.39) * rr) > SHORE + 0.3) return true; return false; };
+      if (ok && wet(x, z) && landNear()) { rays.push({ x, z, yaw: Math.atan2(dx, dz), shore, key: rb() }); break; }
+    }
+  }
+  rays.sort((p, q) => (shape.id === "twin" ? p.shore - q.shore : p.key - q.key));
+  for (const b of rays) {
+    if (boats.length >= (shape.id === "twin" ? 5 : 3)) break;
+    if (boats.every((o) => Math.hypot(o.x - b.x, o.z - b.z) > 45)) boats.push({ x: b.x, z: b.z, yaw: b.yaw, color: Math.floor(rb() * 4) });
+  }
+
   // เส้นทางเครื่องบิน: ผ่านใกล้กลางเกาะ
   const ang = r() * Math.PI * 2, off = (r() - 0.5) * 80;
   const dir = { x: Math.cos(ang), z: Math.sin(ang) }, nrm = { x: -dir.z, z: dir.x };
@@ -273,7 +298,7 @@ export function makeWorld(seed) {
     alt: 110, speed: 34,
   };
   const kind = { shape: shape.id, theme: theme.id, time: time.id, name: kindName };
-  return { seed, heightAt, houses, trees, rocks, loot, places, plane, covers, vehicles, kind, theme, time };
+  return { seed, heightAt, houses, trees, rocks, loot, places, plane, covers, vehicles, boats, kind, theme, time };
 }
 
 // ---------- ชนสิ่งกีดขวาง ----------
